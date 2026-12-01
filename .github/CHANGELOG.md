@@ -2,6 +2,33 @@
 
 <!-- version list -->
 
+## v4.4.0 (2026-12-01)
+
+### Build System
+
+- **docker**: Start IPMG Web when the image runs without arguments
+  ([#195](https://github.com/sameeralam3127/ipmg/pull/195),
+  [`8c9360c`](https://github.com/sameeralam3127/ipmg/commit/8c9360c5a33969518ecb496f6649c174ae703bfc))
+
+### Continuous Integration
+
+- Bump the actions group across 1 directory with 5 updates
+  ([#197](https://github.com/sameeralam3127/ipmg/pull/197),
+  [`bb56db6`](https://github.com/sameeralam3127/ipmg/commit/bb56db66a6fe21f2b33a2633ae70953e4749231f))
+
+### Documentation
+
+- ADR 0001, every check type must feed change detection
+  ([#199](https://github.com/sameeralam3127/ipmg/pull/199),
+  [`f64161a`](https://github.com/sameeralam3127/ipmg/commit/f64161a950489d8891c0bfa0ff45f8e9915670b9))
+
+### Features
+
+- Report ports that open or close between scans
+  ([#200](https://github.com/sameeralam3127/ipmg/pull/200),
+  [`80843e7`](https://github.com/sameeralam3127/ipmg/commit/80843e7202be2dcb30b890b7fc83c462cd857ff4))
+
+
 ## v4.3.0 (2026-11-18)
 
 ### Continuous Integration
