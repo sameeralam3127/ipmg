@@ -196,7 +196,11 @@ ipmg --input targets.txt --scan-ports --ports 22,80,443                 # your o
 ipmg --input targets.txt --scan-ports --ports 22,80,443 --port-timeout 0.5
 ```
 
-Ports are only probed on hosts that are up. The default list is:
+Ports are only probed on hosts that are up. With history on, `--compare`
+and `ipmg diff` report each port that opened or closed since the baseline.
+They compare only ports both scans probed: a scan without `--scan-ports`, a
+host that was down, or a port added to `--ports` since is never reported as
+a change. The default list is:
 
 | Port | Service | Port | Service |
 | --- | --- | --- | --- |
@@ -582,12 +586,14 @@ ipmg diff --latency-threshold 10 --latency-pct 50   # defaults: 5 ms and 25%
 | Device rebooted | warning | With `--snmp`: the device's uptime started again |
 | Interface down | warning | With `--snmp`: an enabled interface that was up stopped passing traffic |
 | SNMP not answering | warning | With `--snmp`: the device answers the scan, but no longer SNMP |
+| Port opened | warning | With `--scan-ports`: a port that was closed is open now |
 | Host back online | info | Recovered since the baseline |
 | Hostname changed | info | Same IP, different PTR record |
 | Latency changed | info | Latency moved past both thresholds |
 | HTTP check recovered | info | A failing HTTP check passes again |
 | Interface back up | info | With `--snmp`: an interface that went down is up again |
 | SNMP answering again | info | With `--snmp`: the device's agent answers again |
+| Port closed | info | With `--scan-ports`: a port that was open is closed now |
 
 By default a scan is compared with the previous scan **of the same target
 source**, so file-based and `--discover` runs do not get mixed up;

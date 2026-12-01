@@ -124,3 +124,36 @@ def test_database_uses_wal_and_a_long_busy_timeout(tmp_path, monkeypatch):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert timeouts and set(timeouts) == {database_module.BUSY_TIMEOUT_S}
     assert database_module.BUSY_TIMEOUT_S >= 30
+
+
+def test_snapshot_knows_which_ports_each_host_was_checked_for(tmp_path):
+    db = make_db(tmp_path)
+    scan_id = db.record_scan(
+        "manual",
+        [
+            HostResult("10.0.0.1", "Active", 1.0, open_ports=(22, 443)),
+            HostResult("10.0.0.2", "Active", 1.0),
+            # Ports are only probed on hosts that are up.
+            HostResult("10.0.0.3", "Timeout", None),
+        ],
+        {"scan_ports": True, "ports": [22, 80, 443]},
+        duration_s=1.0,
+    )
+
+    up, quiet, down = db.snapshot(scan_id)
+
+    assert (up.checked_ports, up.open_ports) == ((22, 80, 443), (22, 443))
+    assert (quiet.checked_ports, quiet.open_ports) == ((22, 80, 443), ())
+    assert (down.checked_ports, down.open_ports) == ((), ())
+
+
+def test_snapshot_of_a_scan_without_scan_ports_checked_no_ports(tmp_path):
+    db = make_db(tmp_path)
+    scan_id = db.record_scan(
+        "manual",
+        [HostResult("10.0.0.1", "Active", 1.0)],
+        {"scan_ports": False, "ports": [22, 80, 443]},
+        duration_s=1.0,
+    )
+
+    assert db.snapshot(scan_id)[0].checked_ports == ()

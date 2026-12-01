@@ -334,7 +334,8 @@ class HostChangeModel(ApiModel):
     type: str = Field(
         description="new_host, host_removed, host_offline, host_online, ip_changed, "
         "hostname_changed, latency_changed, service_changed, mac_changed, http_failing, "
-        "http_recovered, or http_status_changed"
+        "http_recovered, http_status_changed, device_rebooted, interface_down, "
+        "interface_up, snmp_failing, snmp_recovered, port_opened, or port_closed"
     )
     label: str
     severity: str = Field(description="'critical', 'warning', or 'info'")
