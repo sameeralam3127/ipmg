@@ -56,6 +56,7 @@ _NOT_CONFIGURABLE = {
     "config": "it selects the file",
     "no_config": "it selects the file",
     "profile": "it selects the profile",
+    "env_file": "it is read before any configuration file",
     "web": "'ipmg web' is a command, not a scan option",
     "help": "it is not a scan option",
     "version": "it is not a scan option",

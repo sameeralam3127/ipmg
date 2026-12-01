@@ -1,0 +1,20 @@
+IPMG: 3 network changes detected
+1 critical, 1 warning, 1 info
+
+Source      targets.txt
+Hosts       2 → 3 (2 compared)
+Baseline    #1 · 2026-09-27 10:00:00
+Current     #2 · 2026-09-27 11:00:00
+Scanned by  monitor-01
+
+CRITICAL (1)
+  10.0.0.1 (gateway) — Host offline: Active → Timeout
+
+WARNING (1)
+  10.0.0.3 — New host: Active
+
+INFO (1)
+  10.0.0.2 — Latency changed: 5.0 ms → 40.0 ms
+
+-- 
+IPMG 4.9.0 · scanned on monitor-01

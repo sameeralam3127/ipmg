@@ -1,0 +1,79 @@
+{
+  "text": "[IPMG] CRITICAL: 3 changes in targets.txt",
+  "attachments": [
+    {
+      "color": "#d1242f",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "IPMG: 3 network changes detected"
+          }
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "1 critical, 1 warning, 1 info"
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Source*\ntargets.txt"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Hosts*\n2 → 3 (2 compared)"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Baseline*\n#1 · 2026-09-27 10:00:00"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Current*\n#2 · 2026-09-27 11:00:00"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Scanned by*\nmonitor-01"
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Critical (1)*\n• 10.0.0.1 (gateway) — Host offline: Active → Timeout"
+          }
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Warning (1)*\n• 10.0.0.3 — New host: Active"
+          }
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Info (1)*\n• 10.0.0.2 — Latency changed: 5.0 ms → 40.0 ms"
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "IPMG 4.9.0 · scanned on monitor-01"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

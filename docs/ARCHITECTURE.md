@@ -19,12 +19,12 @@ How IPMG fits together, for contributors. It describes the 3.x code on
 
 ```mermaid
 flowchart TD
-    cli["cli/<br>parser · commands · config · completion"]
+    cli["cli/<br>parser · commands · config · envfile · completion"]
     web["web/<br>app · manager · scheduler · schemas · static/"]
     services["services/<br>scan_service · history_service"]
     core["core/<br>engine · ping · portscan · httpcheck · neighbours<br>discovery · diff · health · cron · wake"]
     infra["infrastructure/<br>database · file_io · incremental · notify · retention"]
-    reporting["reporting/<br>ui · live · summary · frames · machine · diff_report · metrics"]
+    reporting["reporting/<br>ui · live · summary · frames · machine · diff_report · notification · metrics"]
 
     cli --> services
     web --> core
@@ -106,7 +106,9 @@ sequenceDiagram
    comparable scan of the same source and hands them to `core/diff.py`.
 6. **Changes.** `compare_snapshots` is pure: it returns a `ScanDiff` of
    `HostChange`s, each with a type and a severity. `reporting/diff_report.py`
-   prints and exports it, and `infrastructure/notify.py` sends it.
+   prints and exports it. `reporting/notification.py` turns it into one
+   `Notification` and renders that for Slack, Teams, and email, and
+   `infrastructure/notify.py` sends it.
 7. **Interval mode.** `run_scan` repeats the pass on a fixed cadence,
    carrying on after a pass that fails (and alerting about it).
 
@@ -195,8 +197,9 @@ an audit of the checks IPMG has today.
   to `REPORT_FORMATS` in `infrastructure/incremental.py`. Say whether it can
   be appended to as hosts finish (`STREAMING_FORMATS`) or must be
   re-snapshotted (`SNAPSHOT_FORMATS`).
-- **A notification channel:** add a payload builder and a delivery to
-  `_deliveries` (and `send_alert`) in `infrastructure/notify.py`, and its
+- **A notification channel:** add a renderer of `Notification` to
+  `reporting/notification.py`, escaping text for its format, and a delivery
+  to `_deliveries` (and `send_alert`) in `infrastructure/notify.py`, and its
   flag to `_add_notify_arguments` in `cli/parser.py`. Delivery failures must
   be reported, never raised.
 - **A command:** a `build_*_parser` in `cli/parser.py`, a handler in

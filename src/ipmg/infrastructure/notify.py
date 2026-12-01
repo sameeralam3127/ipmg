@@ -16,17 +16,25 @@ import smtplib
 import socket
 import ssl
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import Any
 from urllib.parse import urlsplit
 
 from ipmg import __version__
-from ipmg.core.diff import HostChange, ScanDiff, Severity, meets_severity
+from ipmg.core.diff import ScanDiff, Severity, meets_severity
 from ipmg.exceptions import NotifyError
-from ipmg.reporting import ui
-from ipmg.reporting.diff_report import diff_to_markdown
+from ipmg.reporting import notification, ui
+from ipmg.reporting.notification import (
+    MAX_LISTED_CHANGES,
+    Notification,
+    from_alert,
+    from_diff,
+    highest_severity,
+    scanned_by,
+)
 
 log = logging.getLogger(__name__)
 
@@ -38,12 +46,6 @@ DEFAULT_SMTP_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 
 #: Seconds to wait on a webhook or mail server before giving up on it.
 SEND_TIMEOUT_S = 10
-
-#: Changes listed in a Slack or Teams message; the rest are counted.
-MAX_LISTED_CHANGES = 20
-
-#: Slack rejects a section whose text is longer than this.
-SLACK_SECTION_LIMIT = 3000
 
 ENV_WEBHOOK = "IPMG_NOTIFY_WEBHOOK"
 ENV_SLACK = "IPMG_NOTIFY_SLACK"
@@ -192,126 +194,65 @@ def notify_options(args, environ: Mapping[str, str] | None = None) -> NotifyOpti
 
 
 def headline(diff: ScanDiff) -> str:
-    """One line for a subject or a chat preview: ``3 changes (1 critical, 2 warning)``."""
-    counts = diff.severity_counts
-    breakdown = ", ".join(
-        f"{counts[severity.value]} {severity.value}"
-        for severity in Severity
-        if counts.get(severity.value)
-    )
+    """One line for the webhook: ``3 changes (1 critical, 2 warning) in targets.txt``."""
     total = len(diff.changes)
-    text = f"{total} change{'' if total == 1 else 's'} ({breakdown})"
+    text = f"{total} change{'' if total == 1 else 's'} ({notification.severity_breakdown(diff)})"
     if diff.current.source:
         text += f" in {diff.current.source}"
     return text
 
 
-def _listed(diff: ScanDiff) -> tuple[Sequence[HostChange], int]:
-    """The changes a chat message lists (most severe first), and how many it leaves out."""
-    shown = diff.changes[:MAX_LISTED_CHANGES]
-    return shown, len(diff.changes) - len(shown)
+def webhook_payload(
+    diff: ScanDiff, min_severity: Severity, machine: str | None = None
+) -> dict[str, Any]:
+    """The JSON a generic webhook receives: the whole change report plus context.
 
-
-def _change_line(change: HostChange) -> str:
-    host = f"{change.ip} ({change.hostname})" if change.hostname else change.ip
-    return f"[{change.severity.value}] {host}: {change.describe()}"
-
-
-def webhook_payload(diff: ScanDiff, min_severity: Severity) -> dict[str, Any]:
-    """The JSON a generic webhook receives: the whole change report plus context."""
+    Fields are only ever added, so existing consumers keep working.
+    """
     return {
         "event": "ipmg.changes",
         "ipmg_version": __version__,
         "headline": headline(diff),
         "min_severity": min_severity.value,
+        "highest_severity": highest_severity(diff).value,
+        "scanned_by": machine or scanned_by(),
         **diff.to_dict(),
     }
 
 
-def _slack_escape(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def slack_payload(diff: ScanDiff, machine: str | None = None) -> dict[str, Any]:
+    """A Slack incoming-webhook message for ``diff``."""
+    return notification.slack_payload(from_diff(diff, MAX_LISTED_CHANGES, machine))
 
 
-def slack_payload(diff: ScanDiff) -> dict[str, Any]:
-    """A Slack incoming-webhook message."""
-    shown, hidden = _listed(diff)
-    lines = [f"• {_slack_escape(_change_line(change))}" for change in shown]
-    if hidden:
-        lines.append(f"…and {hidden} more")
-    body = "\n".join(lines)
-    if len(body) > SLACK_SECTION_LIMIT:
-        body = body[: SLACK_SECTION_LIMIT - 1].rsplit("\n", 1)[0] + "\n…"
-
-    return {
-        "text": f"IPMG: {headline(diff)}",
-        "blocks": [
-            {
-                "type": "header",
-                "text": {"type": "plain_text", "text": "IPMG detected network changes"},
-            },
-            {
-                "type": "context",
-                "elements": [
-                    {
-                        "type": "mrkdwn",
-                        "text": _slack_escape(
-                            f"{headline(diff)} · baseline {diff.baseline.display()} "
-                            f"→ current {diff.current.display()}"
-                        ),
-                    }
-                ],
-            },
-            {"type": "section", "text": {"type": "mrkdwn", "text": body}},
-        ],
-    }
+def teams_payload(diff: ScanDiff, machine: str | None = None) -> dict[str, Any]:
+    """A Microsoft Teams Adaptive Card for ``diff``."""
+    return notification.teams_payload(from_diff(diff, MAX_LISTED_CHANGES, machine))
 
 
-def teams_payload(diff: ScanDiff) -> dict[str, Any]:
-    """A Microsoft Teams message: an Adaptive Card, as Teams Workflows webhooks expect."""
-    shown, hidden = _listed(diff)
-    lines = [f"- {_change_line(change)}" for change in shown]
-    if hidden:
-        lines.append(f"- …and {hidden} more")
-
-    card = {
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-            {
-                "type": "TextBlock",
-                "text": "IPMG detected network changes",
-                "size": "Medium",
-                "weight": "Bolder",
-                "wrap": True,
-            },
-            {"type": "TextBlock", "text": headline(diff), "wrap": True, "isSubtle": True},
-            {
-                "type": "FactSet",
-                "facts": [
-                    {"title": "Baseline", "value": diff.baseline.display()},
-                    {"title": "Current", "value": diff.current.display()},
-                ],
-            },
-            {"type": "TextBlock", "text": "\n".join(lines), "wrap": True},
-        ],
-    }
-    return {
-        "type": "message",
-        "attachments": [
-            {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
-        ],
-    }
-
-
-def email_message(diff: ScanDiff, settings: SmtpSettings) -> EmailMessage:
-    """An email whose body is the Markdown change report."""
+def _email(note: Notification, settings: SmtpSettings) -> EmailMessage:
+    """A ``multipart/alternative`` email: readable plain text, and an HTML version."""
+    name, address = parseaddr(settings.sender)
+    domain = address.rpartition("@")[2] or None
     message = EmailMessage()
-    message["Subject"] = f"IPMG: {headline(diff)}"
-    message["From"] = settings.sender
+    message["Subject"] = note.subject
+    message["From"] = formataddr((name or "IPMG", address or settings.sender))
     message["To"] = ", ".join(settings.recipients)
-    message.set_content(diff_to_markdown(diff))
+    message["Date"] = formatdate(localtime=True)
+    message["Message-ID"] = make_msgid(domain=domain)
+    # RFC 3834: keeps vacation responders from answering an alert.
+    message["Auto-Submitted"] = "auto-generated"
+    message["X-IPMG-Severity"] = note.severity.value
+    message.set_content(notification.email_text(note))
+    message.add_alternative(notification.email_html(note), subtype="html")
     return message
+
+
+def email_message(
+    diff: ScanDiff, settings: SmtpSettings, machine: str | None = None
+) -> EmailMessage:
+    """The email for ``diff``. It lists every change; chat messages are capped."""
+    return _email(from_diff(diff, machine=machine), settings)
 
 
 # ---------------------------------------------------------------- delivery
@@ -413,17 +354,11 @@ def send_notifications(
 # ------------------------------------------------------------------ alerts
 
 
-def alert_payloads(title: str, message: str) -> dict[str, dict[str, Any]]:
+def alert_payloads(
+    title: str, message: str, machine: str | None = None
+) -> dict[str, dict[str, Any]]:
     """The webhook, Slack, and Teams bodies for an alert that is not a change report."""
-    card = {
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-            {"type": "TextBlock", "text": title, "size": "Medium", "weight": "Bolder"},
-            {"type": "TextBlock", "text": message, "wrap": True},
-        ],
-    }
+    note = from_alert(title, message, machine)
     return {
         "webhook": {
             "event": "ipmg.scan_failed",
@@ -431,20 +366,10 @@ def alert_payloads(title: str, message: str) -> dict[str, dict[str, Any]]:
             "headline": title,
             "severity": Severity.CRITICAL.value,
             "error": message,
+            "scanned_by": note.scanned_by,
         },
-        "slack": {
-            "text": f"IPMG: {title}",
-            "blocks": [
-                {"type": "header", "text": {"type": "plain_text", "text": title}},
-                {"type": "section", "text": {"type": "mrkdwn", "text": _slack_escape(message)}},
-            ],
-        },
-        "teams": {
-            "type": "message",
-            "attachments": [
-                {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
-            ],
-        },
+        "slack": notification.slack_payload(note),
+        "teams": notification.teams_payload(note),
     }
 
 
@@ -465,7 +390,8 @@ def send_alert(
         return []
     post = post or post_json
     mail = mail or send_email
-    payloads = alert_payloads(title, message)
+    machine = scanned_by()
+    payloads = alert_payloads(title, message, machine)
 
     deliveries: list[Delivery] = []
     if options.webhook_url:
@@ -478,12 +404,7 @@ def send_alert(
         settings = options.email
 
         def email() -> None:
-            alert = EmailMessage()
-            alert["Subject"] = f"IPMG: {title}"
-            alert["From"] = settings.sender
-            alert["To"] = ", ".join(settings.recipients)
-            alert.set_content(message)
-            mail(settings, alert)
+            mail(settings, _email(from_alert(title, message, machine), settings))
 
         deliveries.append(("Email", email))
     return _deliver(deliveries, options)

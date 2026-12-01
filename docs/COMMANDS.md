@@ -617,11 +617,47 @@ ipmg diff --notify-slack                  # URL from $IPMG_NOTIFY_SLACK
 
 | Flag | Sends |
 | --- | --- |
-| `--notify-webhook [URL]` | The change report as JSON: `ipmg diff --diff-formats json` plus `event`, `headline`, `min_severity`, and `ipmg_version` |
-| `--notify-slack [URL]` | A Slack message listing up to 20 changes, most severe first, to an [incoming webhook](https://api.slack.com/messaging/webhooks) |
-| `--notify-teams [URL]` | The same list as an Adaptive Card, to a Teams **Workflows** webhook ("Post to a channel when a webhook request is received") |
-| `--notify-email [ADDRESS ...]` | An email whose body is the Markdown change report |
+| `--notify-webhook [URL]` | The change report as JSON: `ipmg diff --diff-formats json` plus `event`, `headline`, `min_severity`, `highest_severity`, `scanned_by`, and `ipmg_version` |
+| `--notify-slack [URL]` | A Slack message listing up to 20 changes, grouped by severity, to an [incoming webhook](https://api.slack.com/messaging/webhooks) |
+| `--notify-teams [URL]` | The same message as an Adaptive Card, to a Teams **Workflows** webhook ("Post to a channel when a webhook request is received") |
+| `--notify-email [ADDRESS ...]` | An email with every change, as HTML and as plain text |
 | `--notify-severity LEVEL` | Only notify when a change is at least `critical`, `warning` (default), or `info` — see [severities](#change-detection) |
+
+Every channel says the same thing. The highest severity comes first: in the
+subject, as the color of Slack's bar and the Teams title, and in an
+`X-IPMG-Severity` mail header. Then a summary (source, hosts, the two scans,
+and the machine that ran the scan), the changes grouped by severity, and a
+footer with the IPMG version. The plain-text email reads like this:
+
+```text
+Subject: [IPMG] CRITICAL: 3 changes in targets.txt
+
+IPMG: 3 network changes detected
+1 critical, 1 warning, 1 info
+
+Source      targets.txt
+Hosts       2 → 3 (2 compared)
+Baseline    #1 · 2026-09-27 10:00:00
+Current     #2 · 2026-09-27 11:00:00
+Scanned by  monitor-01
+
+CRITICAL (1)
+  10.0.0.1 (gateway) — Host offline: Active → Timeout
+
+WARNING (1)
+  10.0.0.3 — New host: Active
+
+INFO (1)
+  10.0.0.2 — Latency changed: 5.0 ms → 40.0 ms
+
+-- 
+IPMG 4.5.0 · scanned on monitor-01
+```
+
+Mail rules can route on the subject or on `X-IPMG-Severity`. Every email is
+marked `Auto-Submitted: auto-generated`, so vacation responders don't answer
+it. Its sender shows as `IPMG <address>` unless `--smtp-from` gives a name of
+its own (`"Ops monitor <ipmg@example.com>"`).
 
 A notification is sent only when at least one change reaches
 `--notify-severity`, and then it carries every change, so you see the context.
@@ -632,7 +668,8 @@ something else changes.
 A monitor pass that could not scan at all sends an alert of its own, whatever
 `--notify-severity` says ([details](#monitoring-with---interval)). The webhook
 receives `{"event": "ipmg.scan_failed", "headline": …, "severity": "critical",
-"error": …, "ipmg_version": …}` instead of a change report.
+"error": …, "scanned_by": …, "ipmg_version": …}` instead of a change report.
+Slack, Teams, and email show it in the same layout as a change report.
 
 ### Secrets and the environment
 
@@ -656,15 +693,51 @@ IPMG reads the URL from the environment instead. That keeps the token out of
 A flag with a value wins over its variable. A variable on its own never turns
 notifications on: you still pass the flag.
 
-```bash
-# /etc/ipmg/notify.env, readable only by the account that runs the scan
-IPMG_NOTIFY_SLACK=https://hooks.slack.com/services/…
-IPMG_SMTP_HOST=smtp.example.com
-IPMG_SMTP_USER=ipmg@example.com
-IPMG_SMTP_PASSWORD=…
+### Settings in a `.env` file
 
+Rather than exporting these in every shell, put them in
+**`~/.config/ipmg/.env`** (under `$XDG_CONFIG_HOME` when it is set). Every
+`ipmg` command reads it:
+
+```bash
+# ~/.config/ipmg/.env: then run chmod 600 ~/.config/ipmg/.env
+IPMG_NOTIFY_SLACK=https://hooks.slack.com/services/...
+IPMG_NOTIFY_EMAIL=ops@example.com
+IPMG_SMTP_HOST=smtp.gmail.com
+IPMG_SMTP_PORT=587
+IPMG_SMTP_SECURITY=starttls
+IPMG_SMTP_USER=you@gmail.com
+IPMG_SMTP_PASSWORD=app-password
+```
+
+```bash
+ipmg --input servers.txt --notify-slack --notify-email   # everything from the file
+```
+
+[`.env.example`](../.env.example) lists every variable IPMG reads, including
+the SNMP credentials and `IPMG_WEB_TOKEN`.
+
+- **Other files:** `--env-file PATH` reads one more file, on any command.
+  `IPMG_ENV_FILE=PATH` does the same for a service that can set one variable
+  but not many. Files are read in that order: your file, then
+  `IPMG_ENV_FILE`, then `--env-file`. A later file wins.
+- **Precedence:** a variable already set in the environment wins over every
+  file, and a flag wins over both, as with `ipmg.toml`.
+- **Never the current folder:** a `.env` in the folder you run `ipmg` from is
+  not read unless you name it with `--env-file`. A cloned repository could
+  otherwise ship one that sends your scan results to its author, which is
+  also why a project's `ipmg.toml` can't set `--notify-*`.
+- **Only `IPMG_*` variables** are read. Anything else in the file is ignored,
+  so a file can't set `PATH` for IPMG.
+- **Permissions:** the file holds your SMTP password, so IPMG warns when
+  other users can read it. Fix that with `chmod 600`.
+
+The format is `NAME=value`, one per line. `#` starts a comment, and `export`
+and quotes are allowed.
+
+```bash
 # crontab: scan every 15 minutes, alert Slack and email on warnings or worse
-*/15 * * * * set -a; . /etc/ipmg/notify.env; ipmg --input /opt/ipmg/targets.txt --formats csv --output /var/lib/ipmg/scan --notify-slack --notify-email ops@example.com
+*/15 * * * * IPMG_ENV_FILE=/etc/ipmg/notify.env ipmg --input /opt/ipmg/targets.txt --formats csv --output /var/lib/ipmg/scan --notify-slack --notify-email
 ```
 
 ### When a notification fails
@@ -942,6 +1015,7 @@ commands list theirs with `ipmg web --help`, `ipmg history --help`,
 | `--config PATH` | none | Read default options from this file instead of searching for ipmg.toml. |
 | `--no-config` | off | Ignore every configuration file and use the built-in defaults. |
 | `--profile NAME` | none | Apply the [profile.NAME] section of the configuration file. |
+| `--env-file PATH` | none | Read `IPMG_*` settings from this .env file as well as `~/.config/ipmg/.env` and `$IPMG_ENV_FILE`; variables already set win. Works on every command. [Details](#settings-in-a-env-file) |
 
 **Change notifications**
 
@@ -950,7 +1024,7 @@ commands list theirs with `ipmg web --help`, `ipmg history --help`,
 | `--notify-webhook URL` | none | POST the change report as JSON to URL (or $IPMG_NOTIFY_WEBHOOK). |
 | `--notify-slack URL` | none | Post the changes to a Slack incoming webhook (or $IPMG_NOTIFY_SLACK). |
 | `--notify-teams URL` | none | Post the changes to a Microsoft Teams Workflows webhook (or $IPMG_NOTIFY_TEAMS). |
-| `--notify-email ADDRESS` | none | Email the Markdown change report to these addresses (or the comma-separated $IPMG_NOTIFY_EMAIL). Needs --smtp-host. |
+| `--notify-email ADDRESS` | none | Email the change report to these addresses (or the comma-separated $IPMG_NOTIFY_EMAIL). Needs --smtp-host. |
 | `--notify-severity` | `warning` | Only notify when a change is at least this severe (default: warning). Choices: `critical`, `warning`, `info`. |
 | `--smtp-host HOST` | none | Mail server for --notify-email (or $IPMG_SMTP_HOST). |
 | `--smtp-port PORT` | none | Mail server port (or $IPMG_SMTP_PORT; default: 587, 465 with ssl, 25 with none). |

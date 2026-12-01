@@ -1,0 +1,104 @@
+{
+  "type": "message",
+  "attachments": [
+    {
+      "contentType": "application/vnd.microsoft.card.adaptive",
+      "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "type": "AdaptiveCard",
+        "version": "1.4",
+        "body": [
+          {
+            "type": "TextBlock",
+            "text": "IPMG: 3 network changes detected",
+            "wrap": true,
+            "size": "Medium",
+            "weight": "Bolder",
+            "color": "Attention"
+          },
+          {
+            "type": "TextBlock",
+            "text": "1 critical, 1 warning, 1 info",
+            "wrap": true,
+            "spacing": "Small"
+          },
+          {
+            "type": "FactSet",
+            "facts": [
+              {
+                "title": "Source",
+                "value": "targets.txt"
+              },
+              {
+                "title": "Hosts",
+                "value": "2 → 3 (2 compared)"
+              },
+              {
+                "title": "Baseline",
+                "value": "#1 · 2026-09-27 10:00:00"
+              },
+              {
+                "title": "Current",
+                "value": "#2 · 2026-09-27 11:00:00"
+              },
+              {
+                "title": "Scanned by",
+                "value": "monitor-01"
+              }
+            ]
+          },
+          {
+            "type": "TextBlock",
+            "text": "Critical (1)",
+            "wrap": true,
+            "weight": "Bolder",
+            "color": "Attention",
+            "spacing": "Medium"
+          },
+          {
+            "type": "TextBlock",
+            "text": "- 10.0.0.1 (gateway) — Host offline: Active → Timeout",
+            "wrap": true,
+            "spacing": "Small"
+          },
+          {
+            "type": "TextBlock",
+            "text": "Warning (1)",
+            "wrap": true,
+            "weight": "Bolder",
+            "color": "Warning",
+            "spacing": "Medium"
+          },
+          {
+            "type": "TextBlock",
+            "text": "- 10.0.0.3 — New host: Active",
+            "wrap": true,
+            "spacing": "Small"
+          },
+          {
+            "type": "TextBlock",
+            "text": "Info (1)",
+            "wrap": true,
+            "weight": "Bolder",
+            "color": "Accent",
+            "spacing": "Medium"
+          },
+          {
+            "type": "TextBlock",
+            "text": "- 10.0.0.2 — Latency changed: 5.0 ms → 40.0 ms",
+            "wrap": true,
+            "spacing": "Small"
+          },
+          {
+            "type": "TextBlock",
+            "text": "IPMG 4.9.0 · scanned on monitor-01",
+            "wrap": true,
+            "isSubtle": true,
+            "size": "Small",
+            "spacing": "Medium"
+          }
+        ]
+      }
+    }
+  ]
+}

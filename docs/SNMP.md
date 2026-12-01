@@ -52,7 +52,17 @@ device, for very large or very slow agents.
 Credentials never go on the command line, where they would end up in your
 shell history, in process listings, and in the settings stored with each scan.
 They come from environment variables or from your own config file, and the
-environment wins when both are set:
+environment wins when both are set. The variables can also live in
+`~/.config/ipmg/.env`, which every command reads
+([details](COMMANDS.md#settings-in-a-env-file)):
+
+```bash
+# ~/.config/ipmg/.env: then run chmod 600 ~/.config/ipmg/.env
+IPMG_SNMP_USER=netops
+IPMG_SNMP_AUTH_PROTOCOL=SHA256
+IPMG_SNMP_AUTH_KEY=...
+IPMG_SNMP_PRIV_KEY=...
+```
 
 | Environment variable | `[snmp-credentials]` key | Meaning |
 | --- | --- | --- |
