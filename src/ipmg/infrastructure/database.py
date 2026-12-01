@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ipmg.core.diff import (
+    REACHABLE_STATUSES,
     HostSnapshot,
     HttpSnapshot,
     InterfaceSnapshot,
@@ -30,7 +31,7 @@ from ipmg.core.diff import (
     ip_sort_key,
 )
 from ipmg.core.engine import HostResult
-from ipmg.core.portscan import encode_ports
+from ipmg.core.portscan import decode_ports, encode_ports
 
 DEFAULT_DB_PATH = Path.home() / ".ipmg" / "dashboard.db"
 
@@ -210,6 +211,24 @@ _LIKE_ESCAPE = "\\"
 
 def _now() -> str:
     return datetime.now().isoformat(sep=" ", timespec="seconds")
+
+
+def _scanned_ports(config: str) -> tuple[int, ...]:
+    """The ports a scan probed on hosts that were up, from its stored config.
+
+    Empty when it ran without ``--scan-ports``, so a later scan with it does
+    not report every open port as new.
+    """
+    try:
+        settings = json.loads(config or "{}")
+    except ValueError:
+        return ()
+    if not isinstance(settings, dict) or not settings.get("scan_ports"):
+        return ()
+    try:
+        return tuple(sorted({int(port) for port in settings.get("ports") or ()}))
+    except (TypeError, ValueError):
+        return ()
 
 
 def _canonical_ip(text: str) -> str:
@@ -658,11 +677,13 @@ class Database:
     def snapshot(self, scan_id: int) -> list[HostSnapshot]:
         """Every host recorded by a scan, as comparison-ready snapshots."""
         with self._session() as conn:
+            scan = conn.execute("SELECT config FROM scans WHERE id = ?", (scan_id,)).fetchone()
             rows = conn.execute(
-                "SELECT ip, status, latency, hostname, mac FROM results "
+                "SELECT ip, status, latency, hostname, mac, open_ports FROM results "
                 "WHERE scan_id = ? ORDER BY rowid",
                 (scan_id,),
             ).fetchall()
+        ports = _scanned_ports(scan["config"] if scan else "")
         return [
             HostSnapshot(
                 ip=row["ip"],
@@ -670,6 +691,9 @@ class Database:
                 latency=row["latency"],
                 hostname=row["hostname"] or "",
                 mac=row["mac"] or "",
+                # Ports are probed only on hosts that are up.
+                checked_ports=ports if row["status"] in REACHABLE_STATUSES else (),
+                open_ports=decode_ports(row["open_ports"] or ""),
             )
             for row in rows
         ]

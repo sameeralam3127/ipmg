@@ -106,3 +106,22 @@ def test_open_uses_the_given_database_file(tmp_path):
 
     assert path.exists()
     assert service.database.path == str(path)
+
+
+def test_ports_that_open_or_close_between_stored_scans_are_changes(history):
+    def scan(scan_ports, *open_ports):
+        return history.record_scan(
+            source="targets.csv",
+            results=[HostResult("10.0.0.1", "Active", 1.0, open_ports=open_ports)],
+            config=ScanConfig(scan_ports=scan_ports, ports=(22, 80, 3389)),
+            duration_s=1.0,
+        )
+
+    first = scan(True, 22)
+    second = scan(True, 3389)
+    # Without --scan-ports the scan saw no ports, so none of them closed.
+    third = scan(False)
+
+    found = [change.describe() for change in history.compare(first, second).changes]
+    assert found == ["Port opened: 3389", "Port closed: was 22"]
+    assert history.compare(second, third).changes == ()

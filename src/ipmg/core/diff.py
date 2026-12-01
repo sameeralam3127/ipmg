@@ -44,6 +44,10 @@ class ChangeType(str, Enum):
     INTERFACE_UP = "interface_up"
     SNMP_FAILING = "snmp_failing"
     SNMP_RECOVERED = "snmp_recovered"
+    #: ``--scan-ports`` changes: a port both scans checked on the host at
+    #: ``ip`` is open now and was not, or was open and is not.
+    PORT_OPENED = "port_opened"
+    PORT_CLOSED = "port_closed"
 
 
 #: Changes about a checked URL rather than a host.
@@ -71,8 +75,10 @@ _SEVERITY_BY_TYPE: dict[ChangeType, Severity] = {
     ChangeType.DEVICE_REBOOTED: Severity.WARNING,
     ChangeType.INTERFACE_DOWN: Severity.WARNING,
     ChangeType.SNMP_FAILING: Severity.WARNING,
+    ChangeType.PORT_OPENED: Severity.WARNING,
     ChangeType.INTERFACE_UP: Severity.INFO,
     ChangeType.SNMP_RECOVERED: Severity.INFO,
+    ChangeType.PORT_CLOSED: Severity.INFO,
     ChangeType.HOST_ONLINE: Severity.INFO,
     ChangeType.HOSTNAME_CHANGED: Severity.INFO,
     ChangeType.LATENCY_CHANGED: Severity.INFO,
@@ -108,6 +114,8 @@ CHANGE_LABELS: dict[ChangeType, str] = {
     ChangeType.INTERFACE_UP: "Interface back up",
     ChangeType.SNMP_FAILING: "SNMP not answering",
     ChangeType.SNMP_RECOVERED: "SNMP answering again",
+    ChangeType.PORT_OPENED: "Port opened",
+    ChangeType.PORT_CLOSED: "Port closed",
 }
 
 #: sysUpTime counts hundredths of a second in 32 bits, so it wraps to zero
@@ -143,6 +151,11 @@ class HostSnapshot:
     hostname: str = ""
     #: Known only for scans run with ``--mac``.
     mac: str = ""
+    #: The ports this scan probed on the host: its ``--ports`` with
+    #: ``--scan-ports``, if the host was up. Empty when none were probed.
+    checked_ports: tuple[int, ...] = ()
+    #: Which of ``checked_ports`` were open.
+    open_ports: tuple[int, ...] = ()
 
     @property
     def reachable(self) -> bool:
@@ -483,6 +496,28 @@ def _detect_ip_moves(
     return changes, moved_to, moved_from
 
 
+def _port_changes(
+    ip: str, hostname: str, before: HostSnapshot, after: HostSnapshot
+) -> list[HostChange]:
+    """Ports both scans probed on the host that opened or closed.
+
+    A port only one scan probed says nothing: that scan ran without
+    ``--scan-ports``, found the host down, or had a different ``--ports``.
+    """
+    checked = set(before.checked_ports) & set(after.checked_ports)
+    was_open = set(before.open_ports) & checked
+    is_open = set(after.open_ports) & checked
+    opened = [
+        HostChange(ChangeType.PORT_OPENED, ip, hostname, current=str(port))
+        for port in sorted(is_open - was_open)
+    ]
+    closed = [
+        HostChange(ChangeType.PORT_CLOSED, ip, hostname, previous=str(port))
+        for port in sorted(was_open - is_open)
+    ]
+    return opened + closed
+
+
 def _compare_common_host(
     ip: str,
     before: HostSnapshot,
@@ -540,6 +575,7 @@ def _compare_common_host(
     if latency is not None:
         changes.append(latency)
 
+    changes.extend(_port_changes(ip, hostname, before, after))
     return changes
 
 

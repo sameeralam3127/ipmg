@@ -182,3 +182,66 @@ def test_empty_scans_compare_cleanly():
     assert not diff.has_changes
     assert diff.unchanged_hosts == 0
     assert diff.counts == {}
+
+
+# ---------------------------------------------------------------- open ports
+
+
+def ports(ip="10.0.0.1", open_=(), checked=(22, 80, 443), status="Active"):
+    return HostSnapshot(ip=ip, status=status, latency=1.0, checked_ports=checked, open_ports=open_)
+
+
+def port_changes(before, after):
+    diff = compare_snapshots([before], [after])
+    return [
+        (change.type, change.describe(), change.severity)
+        for change in diff.changes
+        if change.type in (ChangeType.PORT_OPENED, ChangeType.PORT_CLOSED)
+    ]
+
+
+def test_a_port_that_opens_is_a_warning_and_one_that_closes_is_info():
+    found = port_changes(ports(open_=(22, 80)), ports(open_=(80, 443)))
+
+    assert found == [
+        (ChangeType.PORT_OPENED, "Port opened: 443", Severity.WARNING),
+        (ChangeType.PORT_CLOSED, "Port closed: was 22", Severity.INFO),
+    ]
+
+
+def test_each_port_is_its_own_change_in_port_order():
+    found = port_changes(ports(open_=()), ports(open_=(443, 22)))
+
+    assert [description for _, description, _ in found] == [
+        "Port opened: 22",
+        "Port opened: 443",
+    ]
+
+
+def test_ports_are_not_compared_when_a_scan_did_not_check_them():
+    # A scan without --scan-ports, or a host that was down, checked nothing.
+    assert port_changes(ports(open_=(22,)), ports(checked=())) == []
+    assert port_changes(ports(checked=()), ports(open_=(22,))) == []
+
+
+def test_a_host_going_offline_reports_no_closed_ports():
+    diff = compare_snapshots([ports(open_=(22, 80))], [ports(status="Timeout", checked=())])
+
+    assert types(diff) == {ChangeType.HOST_OFFLINE}
+
+
+def test_only_ports_both_scans_checked_are_compared():
+    # 3389 joined the --ports list and 22 left it: neither is a change.
+    found = port_changes(
+        ports(open_=(22, 80), checked=(22, 80, 443)),
+        ports(open_=(443, 3389), checked=(80, 443, 3389)),
+    )
+
+    assert [description for _, description, _ in found] == [
+        "Port opened: 443",
+        "Port closed: was 80",
+    ]
+
+
+def test_unchanged_ports_are_not_a_change():
+    assert compare_snapshots([ports(open_=(22,))], [ports(open_=(22,))]).changes == ()

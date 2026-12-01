@@ -64,7 +64,7 @@ From `core/diff.py` as of 4.3.0:
 | HTTP(S) checks (`--http-check`) | `core/httpcheck.py` | `http_failing` (critical), `http_status_changed` (warning), `http_recovered` (info) | Yes |
 | MAC and vendor (`--mac`) | `core/neighbours.py` | `mac_changed` (warning). Also used to detect `ip_changed`. The vendor comes from the MAC, so it isn't compared separately | Yes |
 | SNMP (`--snmp`) | `core/snmp/` | `device_rebooted`, `interface_down`, `snmp_failing` (warning). `interface_up`, `snmp_recovered` (info) | Yes |
-| Port checks (`--scan-ports`) | `core/portscan.py:scan_ports` | None. Stored in history but missing from `HostSnapshot` | **No.** Follow-up: [#198](https://github.com/sameeralam3127/ipmg/issues/198) |
+| Port checks (`--scan-ports`) | `core/portscan.py:scan_ports` | `port_opened` (warning), `port_closed` (info), for ports both scans probed | Yes, since [#198](https://github.com/sameeralam3127/ipmg/issues/198) |
 | Wake-on-LAN (`ipmg wake`) | `core/wake.py` | n/a: an action | Exempt |
 | Discovery (`--discover`) | `core/discovery.py` | n/a: chooses targets | Exempt |
 | Health policy (`--fail-on-down`, `--min-active`) | `core/health.py` | n/a: a pass/fail gate over results | Exempt |
@@ -110,8 +110,9 @@ a reboot (`UPTIME_WRAP_S`, tested by
 
 ## Consequences
 
-- Port checks need `port_opened` and `port_closed` change types before
-  they comply ([#198](https://github.com/sameeralam3127/ipmg/issues/198)).
+- Port checks needed `port_opened` and `port_closed` change types to
+  comply. [#198](https://github.com/sameeralam3127/ipmg/issues/198) added
+  them, so every check IPMG has today now complies.
 - A new check costs more: a snapshot, change types and tests, not just a
   report column. That cost is the point. A check that can't say what
   changed should say why it's exempt.
