@@ -34,6 +34,20 @@ body:
         - Default scans are unchanged.
         - Documented in docs/COMMANDS.md.
 
+  - type: checkboxes
+    id: change-detection
+    attributes:
+      label: Change detection
+      description: >-
+        Every new check must feed change detection
+        ([ADR 0001](https://github.com/sameeralam3127/ipmg/blob/main/docs/adr/0001-check-types-feed-change-detection.md)).
+        Leave this unticked if you are not sure; we can work it out together.
+      options:
+        - label: >-
+            Feeds change detection: the request names the state compared
+            between scans, and its change types and severities (or explains
+            why it's an action and exempt).
+
   - type: textarea
     id: alternatives
     attributes:

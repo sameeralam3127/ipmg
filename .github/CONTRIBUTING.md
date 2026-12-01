@@ -234,7 +234,12 @@ docs: explain --latency-pct in the change detection section
    request.
 3. Add or update tests for behaviour you change, and update the README or docs
    if users will notice the change.
-4. Make sure tests and `ruff check` pass locally.
+4. **A new check must feed change detection.** If it observes something on
+   the network, give it a snapshot that `core/diff.py` compares, `ChangeType`
+   values with a severity and a label, and a test for each change. Actions
+   and target selection are exempt. See
+   [ADR 0001](../docs/adr/0001-check-types-feed-change-detection.md).
+5. Make sure tests and `ruff check` pass locally.
 5. Open the pull request against `main`, and link the issue it resolves
    (`Closes #123`). The pull request template has a checklist of the rest.
 
