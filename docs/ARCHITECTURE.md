@@ -177,13 +177,20 @@ uvicorn on `127.0.0.1` by default.
   on, so default reports stay byte-identical. Then store it in
   `Database._insert_results` (with a `_migrate` entry), show it in
   `reporting/live.py`, and add it to `HostResultRow` in `web/schemas.py`
-  (a new, optional field) and the snapshot.
+  (a new, optional field). Finally, add it to `HostSnapshot`, load it in
+  `Database.snapshot`, and give it changes of its own in `core/diff.py`.
 - **A check of something other than a host** (as HTTP checks and SNMP
   were): give it its own module in `core/`, its own result type, report file,
   and history table, and changes of its own in `core/diff.py`, rather than new
   columns on host rows. If it needs a library the core does not, import it
   only when the check is asked for, as `services/snmp_settings.py` does for
   `core/snmp/`.
+
+Either way, the check must feed change detection: a snapshot, `ChangeType`
+values with a severity and a label, and tests for each change. Features that
+don't check anything, such as actions or target selection, are exempt.
+[ADR 0001](adr/0001-check-types-feed-change-detection.md) has the rule and
+an audit of the checks IPMG has today.
 - **A report format:** add a renderer to `file_io.render_report` and its name
   to `REPORT_FORMATS` in `infrastructure/incremental.py`. Say whether it can
   be appended to as hosts finish (`STREAMING_FORMATS`) or must be
