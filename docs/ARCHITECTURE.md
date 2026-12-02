@@ -119,8 +119,18 @@ sequenceDiagram
 One SQLite file, `~/.ipmg/dashboard.db` unless `--db` says otherwise, shared by
 the CLI and IPMG Web, which may be separate processes at the same time. It
 runs in WAL mode with a 30-second busy timeout
-(`infrastructure/database.py`), and new columns are added in place by
-`Database._migrate`, so an old database keeps working.
+(`infrastructure/database.py`).
+
+The schema is versioned in SQLite's `PRAGMA user_version`. On open,
+`Database` runs every numbered step in `_MIGRATIONS` the file has not had,
+each in its own `BEGIN IMMEDIATE` transaction that also sets the new version,
+so a step that fails leaves no trace and two processes starting at once
+migrate the file once. Version 1 is the schema of IPMG 4.4: it adopts a new
+file or any unversioned one (every release up to 4.4), creating missing
+tables and adding missing `results` columns as those releases did. A file
+stamped with a version newer than `SCHEMA_VERSION` is refused with a
+`HistorySchemaError` and left untouched. Operator steps are in
+[Troubleshooting](TROUBLESHOOTING.md#upgrades-backups-and-recovery).
 
 | Table | One row per | Key columns |
 | --- | --- | --- |
@@ -177,7 +187,7 @@ uvicorn on `127.0.0.1` by default.
   the work in `_probe_host` or `_reachability`, and add a report column in
   `reporting/frames.py:report_columns` that appears only when the setting is
   on, so default reports stay byte-identical. Then store it in
-  `Database._insert_results` (with a `_migrate` entry), show it in
+  `Database._insert_results` (with a new migration step), show it in
   `reporting/live.py`, and add it to `HostResultRow` in `web/schemas.py`
   (a new, optional field). Finally, add it to `HostSnapshot`, load it in
   `Database.snapshot`, and give it changes of its own in `core/diff.py`.
@@ -193,6 +203,14 @@ values with a severity and a label, and tests for each change. Features that
 don't check anything, such as actions or target selection, are exempt.
 [ADR 0001](adr/0001-check-types-feed-change-detection.md) has the rule and
 an audit of the checks IPMG has today.
+- **A schema change** is a new numbered step appended to `_MIGRATIONS` in
+  `infrastructure/database.py`: a function that takes the connection and
+  makes the change. Never edit `_SCHEMA_V1` or a released step, and never
+  commit inside a step; the runner owns the transaction and the version.
+  Add the step's starting shape to `tests/history_fixtures.py` and an upgrade
+  test that checks no rows are lost. A versioned IPMG released before the
+  step refuses the upgraded file (4.4 and earlier do not check), so mention
+  the step in the release notes.
 - **A report format:** add a renderer to `file_io.render_report` and its name
   to `REPORT_FORMATS` in `infrastructure/incremental.py`. Say whether it can
   be appended to as hosts finish (`STREAMING_FORMATS`) or must be

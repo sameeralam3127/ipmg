@@ -7,6 +7,11 @@ background scan threads and the web request loop can write concurrently.
 The CLI and IPMG Web open the same file from separate processes, so the
 database runs in WAL mode, where readers never block the writer, and every
 connection waits up to :data:`BUSY_TIMEOUT_S` for a lock instead of failing.
+
+The schema is versioned in SQLite's ``PRAGMA user_version``. Opening a
+database runs each numbered step in :data:`_MIGRATIONS` it has not had yet,
+each in its own transaction that also bumps the version, so a failed step
+leaves the database exactly as the previous step did.
 """
 
 from __future__ import annotations
@@ -15,12 +20,14 @@ import ipaddress
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ipmg import __version__
 from ipmg.core.diff import (
     REACHABLE_STATUSES,
     HostSnapshot,
@@ -32,6 +39,7 @@ from ipmg.core.diff import (
 )
 from ipmg.core.engine import HostResult
 from ipmg.core.portscan import decode_ports, encode_ports
+from ipmg.exceptions import HistoryError, HistorySchemaError
 
 DEFAULT_DB_PATH = Path.home() / ".ipmg" / "dashboard.db"
 
@@ -52,7 +60,10 @@ INTERRUPTED_STATUS = "interrupted"
 _PREVIOUS_SCAN_SQL = "SELECT id FROM scans WHERE id < ? AND status IN (?, ?)"
 _LATEST_SCANS_SQL = "SELECT id FROM scans WHERE status IN (?, ?)"
 
-_SCHEMA = """
+# Schema version 1: every table as IPMG 4.4 left it. Never edit it; a change
+# to the schema is a new step in _MIGRATIONS. ``IF NOT EXISTS`` lets it finish
+# off a database from any earlier release, which had some of these tables.
+_SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS scans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
@@ -166,6 +177,111 @@ CREATE TABLE IF NOT EXISTS schedules (
     last_skip_reason TEXT
 );
 """
+
+
+def _adopt_unversioned(conn: sqlite3.Connection) -> None:
+    """Version 1: bring a new database, or one from IPMG 4.4 or earlier, to the 4.4 schema.
+
+    Releases before versioning created missing tables and added missing
+    ``results`` columns on every start, so a database of theirs can be any
+    subset of this schema. Both checks are repeated here, once.
+    """
+    for statement in _SCHEMA_V1.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(results)")}
+    # One fixed statement per column added after release, in release order.
+    for column, statement in (
+        ("open_ports", "ALTER TABLE results ADD COLUMN open_ports TEXT NOT NULL DEFAULT ''"),
+        ("method", "ALTER TABLE results ADD COLUMN method TEXT NOT NULL DEFAULT ''"),
+        ("mac", "ALTER TABLE results ADD COLUMN mac TEXT NOT NULL DEFAULT ''"),
+        ("vendor", "ALTER TABLE results ADD COLUMN vendor TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in columns:
+            conn.execute(statement)
+
+
+#: Every schema change, in order: step N brings a database from version N-1
+#: to N. Append only; a released step is never edited or removed.
+_MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
+    (1, _adopt_unversioned),
+)
+
+#: The schema version this IPMG writes, and the newest it can open.
+SCHEMA_VERSION = _MIGRATIONS[-1][0]
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    """The version stamped in a database: 0 for one IPMG 4.4 or earlier made."""
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _too_new(path: str, version: int, supported: int) -> HistorySchemaError:
+    return HistorySchemaError(
+        f"The scan history database {path} is from a newer IPMG (schema version "
+        f"{version}; IPMG {__version__} reads up to {supported}). Upgrade IPMG, or "
+        "restore a backup made before the upgrade (see docs/TROUBLESHOOTING.md)."
+    )
+
+
+def _use_wal(conn: sqlite3.Connection) -> None:
+    """Switch the database to WAL, waiting out another process doing the same.
+
+    Persistent, so this only does work the first time. Filesystems without
+    shared memory (some network shares) keep the old journal, which is slower
+    but still correct. The switch needs the file to itself, and SQLite fails
+    it at once rather than wait when two new connections both try, so it is
+    retried until :data:`BUSY_TIMEOUT_S` runs out.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT_S
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+def _apply_migrations(conn: sqlite3.Connection, path: str) -> None:
+    """Run every step the database has not had, one transaction per step.
+
+    Each step re-reads the version under a write lock, so when several
+    processes open a new database at once, one migrates it and the others
+    wait, then find nothing left to do.
+    """
+    migrations = _MIGRATIONS
+    latest = migrations[-1][0]
+    if (version := schema_version(conn)) == latest:
+        return
+    if version > latest:
+        raise _too_new(path, version, latest)
+    while True:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            version = schema_version(conn)
+            if version > latest:
+                raise _too_new(path, version, latest)
+            if version == latest:
+                conn.rollback()
+                return
+            number, step = migrations[version]
+            step(conn)
+            # PRAGMA takes no parameters; ``number`` is an int from _MIGRATIONS.
+            conn.execute(f"PRAGMA user_version = {int(number)}")
+            conn.commit()
+        except HistorySchemaError:
+            conn.rollback()
+            raise
+        except Exception as exc:
+            conn.rollback()
+            raise HistoryError(
+                f"Could not upgrade the scan history database {path} to schema version "
+                f"{version + 1}: {exc}. That step was rolled back; the database is still "
+                f"at version {version}."
+            ) from exc
+
 
 _SCHEDULE_SQL = (
     "SELECT sc.*, s.status AS last_status FROM schedules sc "
@@ -295,28 +411,18 @@ class Database:
         self._path = str(path)
         self._lock = threading.Lock()
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-        with self._session() as conn:
-            # Persistent, so this only does work the first time. Filesystems
-            # without shared memory (some network shares) keep the old
-            # journal, which is slower but still correct.
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript(_SCHEMA)
-            self._migrate(conn)
+        try:
+            with self._session() as conn:
+                _use_wal(conn)
+                self._migrate(conn)
+        except sqlite3.Error as exc:
+            raise HistoryError(
+                f"Could not open the scan history database {self._path}: {exc}"
+            ) from exc
 
-    @staticmethod
-    def _migrate(conn: sqlite3.Connection) -> None:
-        """Add columns introduced after a database was first created."""
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(results)")}
-        if "open_ports" not in columns:
-            conn.execute("ALTER TABLE results ADD COLUMN open_ports TEXT NOT NULL DEFAULT ''")
-        # One fixed statement per column added after release, in release order.
-        for column, statement in (
-            ("method", "ALTER TABLE results ADD COLUMN method TEXT NOT NULL DEFAULT ''"),
-            ("mac", "ALTER TABLE results ADD COLUMN mac TEXT NOT NULL DEFAULT ''"),
-            ("vendor", "ALTER TABLE results ADD COLUMN vendor TEXT NOT NULL DEFAULT ''"),
-        ):
-            if column not in columns:
-                conn.execute(statement)
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """Bring the schema up to :data:`SCHEMA_VERSION`, refusing a newer one."""
+        _apply_migrations(conn, self._path)
         Database._canonicalise_ipv6(conn)
 
     @staticmethod

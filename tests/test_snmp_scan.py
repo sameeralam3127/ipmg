@@ -350,6 +350,7 @@ def test_an_older_history_database_gains_the_snmp_tables(tmp_path):
         # A 4.0 database: everything but the SNMP tables.
         conn.execute("DROP TABLE snmp_interfaces")
         conn.execute("DROP TABLE snmp_devices")
+        conn.execute("PRAGMA user_version = 0")  # 4.0 did not version its schema
 
     database = Database(path)
     scan_id = database.record_scan("lab", [], {}, 1.0, snmp_devices=[snmp_result()])
