@@ -506,6 +506,12 @@ ipmg history --db ./project.db
 `--db` works the same way on `ipmg`, `ipmg history`, `ipmg diff`, and
 `ipmg web`.
 
+The file carries a schema version, and a newer IPMG upgrades it in place the
+first time it opens it. An older IPMG refuses a file a newer one has
+upgraded, with a one-line error. Back it up before upgrading with
+`sqlite3 ~/.ipmg/dashboard.db ".backup 'backup.db'"`; see
+[Upgrades, backups and recovery](TROUBLESHOOTING.md#upgrades-backups-and-recovery).
+
 ### Keeping history and reports bounded
 
 Nothing is deleted unless you ask. Every scan adds a full set of rows to the

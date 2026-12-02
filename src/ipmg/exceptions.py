@@ -29,6 +29,10 @@ class HistoryError(IPMGError):
     """Raised when scan history cannot be stored, read, or compared."""
 
 
+class HistorySchemaError(HistoryError):
+    """Raised when a history database was written by a newer IPMG than this one."""
+
+
 class ConfigError(IPMGError):
     """Raised when a configuration file cannot be read or understood."""
 
