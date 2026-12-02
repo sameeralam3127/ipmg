@@ -9,15 +9,17 @@ from typing import Any
 from rich.text import Text
 
 from ipmg.core.diff import format_uptime
+from ipmg.core.status import HostStatus
 from ipmg.reporting import ui
 
-STATUS_STYLES = {
-    "Active": "ipmg.status.active",
-    "Inactive": "ipmg.status.inactive",
-    "Timeout": "ipmg.status.timeout",
-    "Unreachable": "ipmg.status.unreachable",
-    "Error": "ipmg.status.error",
-    "Invalid IP": "ipmg.status.invalid",
+#: Keyed by HostStatus, which also finds a status given as text (a report's, the history's).
+STATUS_STYLES: dict[str, str] = {
+    HostStatus.ACTIVE: "ipmg.status.active",
+    HostStatus.INACTIVE: "ipmg.status.inactive",
+    HostStatus.TIMEOUT: "ipmg.status.timeout",
+    HostStatus.UNREACHABLE: "ipmg.status.unreachable",
+    HostStatus.ERROR: "ipmg.status.error",
+    HostStatus.INVALID_IP: "ipmg.status.invalid",
 }
 
 SCAN_STATE_STYLES = {
@@ -36,7 +38,7 @@ def _status_style(status: str) -> str:
 def status_dot(status: str) -> Text:
     """A coloured bullet plus the status name."""
     text = Text(f"{ui.glyph('dot')} ", style=_status_style(status))
-    text.append(status, style="ipmg.value")
+    text.append(str(status), style="ipmg.value")
     return text
 
 
@@ -44,7 +46,7 @@ def _average_latency(table) -> float | None:
     active = [
         row["Latency"]
         for row in table.rows
-        if row.get("Status") == "Active" and isinstance(row.get("Latency"), (int, float))
+        if row.get("Status") == HostStatus.ACTIVE and isinstance(row.get("Latency"), (int, float))
     ]
     return sum(active) / len(active) if active else None
 
@@ -53,7 +55,7 @@ def print_summary(table, batch_timestamp, duration_seconds: float) -> None:
     """Status breakdown plus a one-line scorecard for a finished scan."""
     counts = dict(Counter(table.column("Status")))
     total = len(table)
-    active = counts.get("Active", 0)
+    active = counts.get(HostStatus.ACTIVE, 0)
     active_rate = (active / total) * 100 if total else 0.0
 
     ui.blank()
@@ -196,7 +198,7 @@ def _short_timestamp(value: Any) -> str:
 
 def _active_rate(scan: dict[str, Any]) -> str:
     total = scan.get("total") or 0
-    active = (scan.get("status_counts") or {}).get("Active", 0)
+    active = (scan.get("status_counts") or {}).get(HostStatus.ACTIVE, 0)
     return ui.format_percent((active / total) * 100) if total else "-"
 
 

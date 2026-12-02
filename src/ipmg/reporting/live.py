@@ -19,6 +19,7 @@ from rich.align import AlignMethod
 from rich.text import Text
 
 from ipmg.core.engine import HostResult, ResultCallback, ScanConfig
+from ipmg.core.status import HostStatus
 from ipmg.reporting import ui
 from ipmg.reporting.frames import format_open_ports
 from ipmg.reporting.summary import status_dot
@@ -154,11 +155,11 @@ def scan_display(
         def on_result(result: HostResult, done: int, _total: int) -> None:
             nonlocal active
 
-            if result.status == "Active":
+            if result.status == HostStatus.ACTIVE:
                 active += 1
             progress.update(task_id, completed=done, active=active)
 
-            if options.all_hosts or result.status == "Active":
+            if options.all_hosts or result.status == HostStatus.ACTIVE:
                 # Printing through the progress console keeps the bar pinned
                 # below the rows instead of letting them overwrite it.
                 progress.console.print(

@@ -1,4 +1,4 @@
-"""Host statuses: what scans write, store, and serve, byte for byte.
+"""Host statuses: one typed HostStatus, and what scans write, store, and serve.
 
 The golden files in ``tests/snapshots/host_status`` were written before
 statuses became a typed enum, from the fixed scan below: every report format,
@@ -20,6 +20,7 @@ import re
 import shutil
 import sqlite3
 import zipfile
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -27,18 +28,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ipmg import __version__
-from ipmg.core.diff import ChangeType
-from ipmg.core.engine import HostResult, ScanConfig
+from ipmg.core.diff import ChangeType, HostSnapshot
+from ipmg.core.engine import HostResult, ScanConfig, execute_scan
+from ipmg.core.status import REACHABLE_STATUSES, HostStatus
 from ipmg.infrastructure.database import Database
 from ipmg.infrastructure.file_io import render_report
+from ipmg.infrastructure.incremental import load_partial_report
 from ipmg.reporting.diff_report import render_diff
 from ipmg.reporting.frames import results_table
 from ipmg.reporting.machine import write_array
 from ipmg.reporting.metrics import render_metrics
 from ipmg.services.history_service import HistoryService
 from ipmg.web.app import create_app
+from ipmg.web.schemas import HostResultModel, ResultEvent
 
 SNAPSHOTS = Path(__file__).parent / "snapshots" / "host_status"
+STATIC_JS = Path(__file__).parent.parent / "src" / "ipmg" / "web" / "static" / "js"
 LEGACY_DB = SNAPSHOTS / "history-4.5.db"
 
 #: Every host status a scan can report, as text.
@@ -47,15 +52,16 @@ STATUS_TEXT = ["Active", "Timeout", "Inactive", "Unreachable", "Invalid IP", "Er
 BATCH = datetime(2026, 11, 30, 12, 0, 0)
 NOW = "2026-11-30 12:00:05"
 
-#: One host in each status, plus a second responding host.
+#: One host in each status, plus a second responding host. The golden files
+#: were written from this scan with each status as plain text.
 RESULTS = [
-    HostResult("10.0.0.1", "Active", 1.25, "gw.lan", open_ports=(22, 443)),
-    HostResult("10.0.0.2", "Timeout", None),
-    HostResult("10.0.0.3", "Inactive", None, "printer.lan"),
-    HostResult("10.0.0.4", "Unreachable", None),
-    HostResult("10.0.0.5", "Invalid IP", None),
-    HostResult("10.0.0.6", "Error", None),
-    HostResult("10.0.0.7", "Active", 3.5),
+    HostResult("10.0.0.1", HostStatus.ACTIVE, 1.25, "gw.lan", open_ports=(22, 443)),
+    HostResult("10.0.0.2", HostStatus.TIMEOUT, None),
+    HostResult("10.0.0.3", HostStatus.INACTIVE, None, "printer.lan"),
+    HostResult("10.0.0.4", HostStatus.UNREACHABLE, None),
+    HostResult("10.0.0.5", HostStatus.INVALID_IP, None),
+    HostResult("10.0.0.6", HostStatus.ERROR, None),
+    HostResult("10.0.0.7", HostStatus.ACTIVE, 3.5),
 ]
 
 API_PATHS = [
@@ -99,6 +105,98 @@ def database(tmp_path, fixed_now):
         duration_s=4.321,
     )
     return database
+
+
+# ------------------------------------------------------------------- enum
+
+
+def test_values_are_the_status_text():
+    assert [status.value for status in HostStatus] == STATUS_TEXT
+    assert [HostStatus(text) for text in STATUS_TEXT] == list(HostStatus)
+
+
+@pytest.mark.parametrize("status", list(HostStatus), ids=lambda status: status.name)
+def test_a_status_reads_as_its_text_everywhere(status):
+    """On Python 3.11+ a mixed-in enum would print as "HostStatus.ACTIVE" without the overrides."""
+    text = status.value
+
+    assert status == text
+    assert str(status) == text
+    assert f"{status}" == text
+    assert f"{status:>12}|" == f"{text:>12}|"
+    assert "%s" % status == text  # noqa: UP031 (the old way of formatting it)
+    assert json.dumps(status) == json.dumps(text)
+    assert json.dumps({status: 1}) == json.dumps({text: 1})
+    assert {status: 1}[text] == 1
+    assert {text: 1}[status] == 1
+
+
+def test_only_active_is_reachable():
+    assert REACHABLE_STATUSES == {HostStatus.ACTIVE}
+    assert "Active" in REACHABLE_STATUSES
+    assert HostSnapshot("10.0.0.1", HostStatus.ACTIVE).reachable
+    assert not any(HostSnapshot("10.0.0.1", s).reachable for s in HostStatus if s != "Active")
+
+
+def test_the_web_ui_knows_every_status():
+    """charts.js keeps its own copy of the statuses, to order and colour them."""
+    charts = (STATIC_JS / "charts.js").read_text(encoding="utf-8")
+    order = re.search(r"STATUS_ORDER = \[(.*?)\]", charts, re.S).group(1)
+    colors = re.search(r"STATUS_COLORS = \{(.*?)\}", charts, re.S).group(1)
+
+    assert sorted(re.findall(r'"([^"]+)"', order)) == sorted(STATUS_TEXT)
+    assert sorted(re.findall(r'^\s*"?([A-Za-z ]+?)"?:', colors, re.M)) == sorted(STATUS_TEXT)
+
+
+def test_the_web_demo_uses_real_statuses():
+    demo = (STATIC_JS / "demo.js").read_text(encoding="utf-8")
+    # Its hosts, ["ip", "hostname", "status", latency], and its scans' status counts.
+    in_hosts = re.findall(r'\["[\d.]+", "[^"]+", "([^"]+)"', demo)
+    in_counts = re.findall(r"(\w+): \d+", " ".join(re.findall(r"status_counts: \{(.*?)\}", demo)))
+
+    assert in_hosts and in_counts
+    assert set(in_hosts) | set(in_counts) <= set(STATUS_TEXT)
+
+
+def test_a_failed_probe_is_an_error(monkeypatch):
+    def ping(ip, _timeout, _count):
+        if ip == "10.0.0.2":
+            raise RuntimeError("boom")
+        return HostStatus.ACTIVE, 1.0
+
+    monkeypatch.setattr("ipmg.core.engine.ping_ip", ping)
+
+    results = {
+        result.ip: result.status for result in execute_scan(["10.0.0.1", "10.0.0.2"], ScanConfig())
+    }
+
+    assert results == {"10.0.0.1": HostStatus.ACTIVE, "10.0.0.2": HostStatus.ERROR}
+    assert all(type(status) is HostStatus for status in results.values())
+
+
+def test_a_websocket_result_event_carries_the_status_text():
+    def event(status):
+        result = asdict(HostResult("10.0.0.1", status, 1.25, open_ports=(22,)))
+        model = HostResultModel(**result)
+        return json.dumps(ResultEvent(scan_id=1, completed=1, total=1, result=model).model_dump())
+
+    assert event(HostStatus.INVALID_IP) == event("Invalid IP")
+    assert '"status": "Invalid IP"' in event(HostStatus.INVALID_IP)
+
+
+def test_resuming_skips_a_row_with_an_unknown_status(tmp_path):
+    report = tmp_path / "results_20261130_120000.jsonl"
+    rows = [
+        {"IP Address": "10.0.0.1", "Status": "Active", "Latency": 1.0},
+        {"IP Address": "10.0.0.2", "Status": "Down", "Latency": None},
+    ]
+    report.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    partial = load_partial_report(str(report))
+
+    assert [(result.ip, result.status) for result in partial.results] == [
+        ("10.0.0.1", HostStatus.ACTIVE)
+    ]
 
 
 # ------------------------------------------------------------ golden output
@@ -154,6 +252,8 @@ def legacy(tmp_path):
 
 def test_legacy_history_reads_without_a_migration(legacy):
     statuses = {snapshot.ip: snapshot.status for snapshot in legacy.snapshot(1)}
+
+    assert all(type(status) is HostStatus for status in statuses.values())
 
     assert statuses == {
         "10.0.0.1": "Active",

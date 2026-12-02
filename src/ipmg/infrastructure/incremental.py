@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import IO
 
 from ipmg.core.engine import HostResult
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import FileIOError
 from ipmg.reporting.frames import (
     MAC_COLUMN,
@@ -465,8 +466,13 @@ def _open_ports(value: object) -> tuple[int, ...]:
 
 def _row_result(row: dict[str, object], unescape: bool) -> HostResult | None:
     ip = _text(row.get("IP Address"))
-    status = _text(row.get("Status"))
-    if not ip or not status:
+    try:
+        status = HostStatus(_text(row.get("Status")))
+    except ValueError:
+        # Empty, as in a row cut off mid-write, or not a status IPMG writes:
+        # the host is scanned again.
+        return None
+    if not ip:
         return None
     return HostResult(
         ip=ip,

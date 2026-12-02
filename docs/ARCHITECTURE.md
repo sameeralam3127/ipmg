@@ -90,7 +90,10 @@ sequenceDiagram
    makes TCP connections for `--probe tcp`), then, on the same worker,
    resolves the name through `HostnameCache` (bounded by `--dns-timeout`),
    reads the MAC from the neighbour table (`core/neighbours.py`), and checks
-   ports. TCP connects from every worker share one bounded pool.
+   ports. TCP connects from every worker share one bounded pool. The verdict
+   is a `HostStatus` (`core/status.py`): `Active`, `Timeout`, `Inactive`,
+   `Unreachable`, `Invalid IP`, or `Error`. Reports, the API, and the history
+   database hold it as that text.
 3. **Collecting.** Results come back on the calling thread through
    `on_result`, in completion order. `scan_service` hands each one to the
    live display (`reporting/live.py`), the incremental report writer
@@ -181,6 +184,13 @@ uvicorn on `127.0.0.1` by default.
   `reporting/live.py`, and add it to `HostResultRow` in `web/schemas.py`
   (a new, optional field). Finally, add it to `HostSnapshot`, load it in
   `Database.snapshot`, and give it changes of its own in `core/diff.py`.
+- **A new host status:** add it to `HostStatus` in `core/status.py`, with
+  the exact text reports and the history will hold, and give it a style in
+  `STATUS_STYLES` (`reporting/summary.py`). If it means the host answered,
+  add it to `REACHABLE_STATUSES`, or change detection reports a host coming
+  back in it as `service_changed` rather than `host_online`. The web UI keeps
+  its own copy of the statuses in `web/static/js/charts.js`;
+  `tests/test_host_status.py` fails until that matches.
 - **A check of something other than a host** (as HTTP checks and SNMP
   were): give it its own module in `core/`, its own result type, report file,
   and history table, and changes of its own in `core/diff.py`, rather than new

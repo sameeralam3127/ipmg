@@ -8,6 +8,8 @@ import socket
 import time
 from collections.abc import Iterable
 
+from ipmg.core.status import HostStatus
+
 #: Common services worth a quick TCP connect once a host is known to be up.
 DEFAULT_PORTS: tuple[int, ...] = (21, 22, 25, 53, 80, 443, 445, 1433, 3306, 3389, 5432)
 
@@ -97,17 +99,17 @@ def tcp_probe(
     ports: Iterable[int],
     timeout: float = 1.0,
     executor: concurrent.futures.Executor | None = None,
-) -> tuple[str, float | None]:
+) -> tuple[HostStatus, float | None]:
     """Whether ``ip`` answers a TCP connection on any of ``ports``.
 
-    Returns ``("Active", ms)`` as soon as one port accepts or refuses a
+    Returns ``(HostStatus.ACTIVE, ms)`` as soon as one port accepts or refuses a
     connection, since either way the host answered. Otherwise the status the
-    attempts point to: ``Unreachable`` if a router said there is no route,
-    else ``Timeout``.
+    attempts point to: ``HostStatus.UNREACHABLE`` if a router said there is
+    no route, else ``HostStatus.TIMEOUT``.
     """
     ports = list(ports)
     if not ports:
-        return "Timeout", None
+        return HostStatus.TIMEOUT, None
     if executor is None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(ports)) as own:
             return tcp_probe(ip, ports, timeout, executor=own)
@@ -120,9 +122,9 @@ def tcp_probe(
             # The rest finish on their own within the timeout; nobody waits.
             for other in futures:
                 other.cancel()
-            return "Active", latency
+            return HostStatus.ACTIVE, latency
         unreachable = unreachable or outcome == UNREACHABLE
-    return ("Unreachable" if unreachable else "Timeout"), None
+    return (HostStatus.UNREACHABLE if unreachable else HostStatus.TIMEOUT), None
 
 
 def encode_ports(ports: Iterable[int]) -> str:

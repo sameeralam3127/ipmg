@@ -17,6 +17,7 @@ from datetime import datetime
 
 from ipmg import __version__
 from ipmg.core.portscan import decode_ports
+from ipmg.core.status import HostStatus
 from ipmg.infrastructure.database import Database
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -87,7 +88,7 @@ def _finished_at(scan: dict) -> float | None:
 def _host_samples(out: _Exposition, source: str, rows: Iterable[dict], ports: bool) -> None:
     for row in rows:
         labels = (("source", source), ("ip", row["ip"]))
-        out.sample("ipmg_host_up", labels, 1 if row["status"] == "Active" else 0)
+        out.sample("ipmg_host_up", labels, 1 if row["status"] == HostStatus.ACTIVE else 0)
         if row["latency"] is not None:
             out.sample("ipmg_host_latency_seconds", labels, row["latency"] / 1000)
         if ports:

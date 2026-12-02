@@ -13,6 +13,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
+from ipmg.core.status import HostStatus
+
+_STATUS_TEXT = [f"'{status}'" for status in HostStatus]
+#: Every host status, for descriptions: "'Active', 'Timeout', ..., or 'Error'".
+HOST_STATUSES = ", ".join(_STATUS_TEXT[:-1]) + f", or {_STATUS_TEXT[-1]}"
+
 
 class ApiModel(BaseModel):
     """Base for response models; fields not declared here are never sent."""
@@ -126,7 +132,7 @@ class HostResultRow(ApiModel):
     """One host's result as stored for a scan."""
 
     ip: str
-    status: str = Field(description="'Active', 'Inactive', 'Timeout', or 'Error'")
+    status: str = Field(description=f"Host status: {HOST_STATUSES}")
     latency: float | None = Field(description="Round-trip time in ms; null if no reply")
     hostname: str = Field(description="Resolved hostname; empty when not resolved")
     open_ports: str = Field(description="Comma-separated open TCP ports; empty when none")
@@ -218,7 +224,7 @@ class Asset(ApiModel):
 
     ip: str
     hostname: str | None = Field(description="Most recent non-empty hostname")
-    status: str = Field(description="Status in the most recent scan")
+    status: str = Field(description=f"Host status in the most recent scan: {HOST_STATUSES}")
     mac: str | None = Field(default=None, description="Most recent MAC address seen")
     vendor: str | None = Field(default=None, description="Vendor of that MAC address")
     snmp_name: str | None = Field(default=None, description="Most recent SNMP sysName")
@@ -505,7 +511,7 @@ class MaintenanceRequest(BaseModel):
 
 class HostResultModel(ApiModel):
     ip: str
-    status: str = Field(description="'Active', 'Inactive', 'Timeout', or 'Error'")
+    status: str = Field(description=f"Host status: {HOST_STATUSES}")
     latency: float | None = Field(description="Round-trip time in ms; null if no reply")
     hostname: str
     open_ports: list[int] = Field(description="Open TCP ports, when port scanning was on")

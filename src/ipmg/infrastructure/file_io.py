@@ -15,6 +15,7 @@ from typing import Any
 
 from ipmg.core.diff import format_uptime
 from ipmg.core.ping import validate_ip
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import FileIOError
 from ipmg.infrastructure.incremental import atomic_write_bytes, jsonl_record
 from ipmg.reporting import ui
@@ -357,7 +358,7 @@ def build_markdown_report(table: ReportTable) -> str:
     total = len(table)
     # most_common keeps first-seen order among equal counts, as pandas did.
     status_counts = dict(Counter(table.column("Status")).most_common()) if total else {}
-    active = status_counts.get("Active", 0)
+    active = status_counts.get(HostStatus.ACTIVE, 0)
     active_rate = (active / total) * 100 if total else 0
     durations = [value for value in table.column("Scan Duration (s)") if not _is_missing(value)]
     duration = max(durations) if durations else 0
