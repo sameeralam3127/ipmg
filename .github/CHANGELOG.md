@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v4.5.0 (2026-12-02)
+
+### Features
+
+- **notify**: Standard, readable Slack, Teams, and email notifications
+  ([#201](https://github.com/sameeralam3127/ipmg/pull/201),
+  [`ca5e841`](https://github.com/sameeralam3127/ipmg/commit/ca5e841fc4a08143edd8af51b59a591dc767db27))
+
+### Testing
+
+- Keep the .env warning tests from depending on the temp path's length
+  ([#201](https://github.com/sameeralam3127/ipmg/pull/201),
+  [`ca5e841`](https://github.com/sameeralam3127/ipmg/commit/ca5e841fc4a08143edd8af51b59a591dc767db27))
+
+
 ## v4.4.0 (2026-12-01)
 
 ### Build System
