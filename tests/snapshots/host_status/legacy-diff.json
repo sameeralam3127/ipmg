@@ -1,0 +1,72 @@
+{
+  "baseline": {
+    "id": 1,
+    "label": "Scan #1",
+    "started_at": "2026-11-30 12:00:00",
+    "source": "lan.txt"
+  },
+  "current": {
+    "id": 2,
+    "label": "Scan #2",
+    "started_at": "2026-11-30 13:00:00",
+    "source": "lan.txt"
+  },
+  "options": {
+    "latency_abs_ms": 5.0,
+    "latency_pct": 25.0,
+    "include_unresolved_hostnames": false
+  },
+  "summary": {
+    "baseline_hosts": 7,
+    "current_hosts": 7,
+    "compared_hosts": 7,
+    "changed_hosts": 3,
+    "unchanged_hosts": 4,
+    "total_changes": 3,
+    "counts": {
+      "host_offline": 1,
+      "service_changed": 1,
+      "host_online": 1
+    },
+    "severity_counts": {
+      "critical": 1,
+      "warning": 1,
+      "info": 1
+    }
+  },
+  "changes": [
+    {
+      "type": "host_offline",
+      "label": "Host offline",
+      "severity": "critical",
+      "ip": "10.0.0.2",
+      "hostname": "nas.lan",
+      "previous": "Active",
+      "current": "Timeout",
+      "delta": null,
+      "description": "Host offline: Active -> Timeout"
+    },
+    {
+      "type": "service_changed",
+      "label": "Status changed",
+      "severity": "warning",
+      "ip": "10.0.0.4",
+      "hostname": "",
+      "previous": "Timeout",
+      "current": "Unreachable",
+      "delta": null,
+      "description": "Status changed: Timeout -> Unreachable"
+    },
+    {
+      "type": "host_online",
+      "label": "Host back online",
+      "severity": "info",
+      "ip": "10.0.0.3",
+      "hostname": "",
+      "previous": "Timeout",
+      "current": "Active",
+      "delta": null,
+      "description": "Host back online: Timeout -> Active"
+    }
+  ]
+}

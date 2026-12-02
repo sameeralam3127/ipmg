@@ -20,6 +20,7 @@ from ipmg.core.availability import (
     parse_local,
     window_bounds,
 )
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import HistoryError
 from ipmg.infrastructure.database import Database
 
@@ -62,7 +63,7 @@ class AvailabilityService:
         samples = [
             Sample(
                 at=parsed,
-                status=row["status"],
+                status=HostStatus(row["status"]),
                 latency=row["latency"],
                 scan_id=row["scan_id"],
             )

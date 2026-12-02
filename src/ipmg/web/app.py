@@ -43,6 +43,7 @@ from ipmg import __version__
 from ipmg.core.diff import DiffOptions
 from ipmg.core.engine import HostResult, ScanConfig
 from ipmg.core.portscan import decode_ports
+from ipmg.core.status import HostStatus
 from ipmg.core.wake import WakeError, send_magic_packet
 from ipmg.exceptions import FileIOError, HistoryError, ReportError
 from ipmg.infrastructure.database import DEFAULT_DB_PATH, Database
@@ -71,6 +72,7 @@ from ipmg.web.scheduler import (
     schedule_source,
 )
 from ipmg.web.schemas import (
+    HOST_STATUSES,
     Asset,
     ErrorResponse,
     HostChangeRow,
@@ -287,7 +289,7 @@ def _results_table(scan: dict[str, Any], rows: list[dict[str, Any]]) -> ReportTa
     results = [
         HostResult(
             ip=row["ip"],
-            status=row["status"],
+            status=HostStatus(row["status"]),
             latency=row["latency"],
             hostname=row["hostname"] or "",
             open_ports=decode_ports(row.get("open_ports") or ""),
@@ -377,7 +379,7 @@ def _register_scan_routes(api: APIRouter, database: Database, manager: ScanManag
     )
     def get_results(
         scan_id: int,
-        status: str | None = Query(None, description="Only this status, e.g. 'Active'"),
+        status: str | None = Query(None, description=f"Only hosts in this status: {HOST_STATUSES}"),
         search: str | None = Query(None, description="Substring of the IP or hostname"),
     ) -> list[dict[str, Any]]:
         if database.get_scan(scan_id) is None:

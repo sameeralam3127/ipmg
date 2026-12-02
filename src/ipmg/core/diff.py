@@ -14,8 +14,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-#: Statuses that mean the host answered the probe.
-REACHABLE_STATUSES = frozenset({"Active"})
+from ipmg.core.status import REACHABLE_STATUSES, HostStatus
 
 
 class ChangeType(str, Enum):
@@ -146,7 +145,7 @@ class HostSnapshot:
     """One host as observed by a single scan."""
 
     ip: str
-    status: str
+    status: HostStatus
     latency: float | None = None
     hostname: str = ""
     #: Known only for scans run with ``--mac``.
@@ -539,8 +538,8 @@ def _compare_common_host(
                 type=change_type,
                 ip=ip,
                 hostname=hostname,
-                previous=before.status,
-                current=after.status,
+                previous=str(before.status),
+                current=str(after.status),
             )
         )
 
@@ -723,7 +722,7 @@ def compare_snapshots(
                 type=ChangeType.NEW_HOST,
                 ip=ip,
                 hostname=snapshot.hostname,
-                current=snapshot.status,
+                current=str(snapshot.status),
             )
         )
 
@@ -736,7 +735,7 @@ def compare_snapshots(
                 type=ChangeType.HOST_REMOVED,
                 ip=ip,
                 hostname=snapshot.hostname,
-                previous=snapshot.status,
+                previous=str(snapshot.status),
             )
         )
 

@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from ipmg.core.diff import ip_sort_key
 from ipmg.core.engine import HostResult
 from ipmg.core.httpcheck import HttpCheckResult
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import IPMGError
-
-ACTIVE_STATUS = "Active"
 
 #: How many down hosts a failure message names before it summarises the rest.
 MAX_NAMED_HOSTS = 5
@@ -62,7 +61,7 @@ def check_health(
         return None
 
     total = len(results)
-    down = [result.ip for result in results if result.status != ACTIVE_STATUS]
+    down = [result.ip for result in results if result.status != HostStatus.ACTIVE]
     active_pct = (total - len(down)) / total * 100 if total else 0.0
 
     # A run of HTTP checks alone has no hosts to take a percentage of; an

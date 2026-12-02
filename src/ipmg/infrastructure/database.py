@@ -32,6 +32,7 @@ from ipmg.core.diff import (
 )
 from ipmg.core.engine import HostResult
 from ipmg.core.portscan import decode_ports, encode_ports
+from ipmg.core.status import HostStatus
 
 DEFAULT_DB_PATH = Path.home() / ".ipmg" / "dashboard.db"
 
@@ -173,7 +174,8 @@ _SCHEDULE_SQL = (
 )
 
 #: One row per address, aggregated over every scan that recorded it. Callers
-#: append ``GROUP BY r.ip``, with a ``WHERE`` first to narrow it to one address.
+#: append ``GROUP BY r.ip``, with a ``WHERE`` first to narrow it to one address,
+#: and pass :data:`_ASSET_PARAMS` before any parameters of their own.
 _ASSET_SQL = (
     "SELECT r.ip, "
     "  (SELECT r2.hostname FROM results r2 "
@@ -193,14 +195,15 @@ _ASSET_SQL = (
     "  (SELECT d2.sys_descr FROM snmp_devices d2 "
     "   WHERE d2.ip = r.ip AND d2.ok = 1 AND d2.sys_descr != '' "
     "   ORDER BY d2.rowid DESC LIMIT 1) AS snmp_descr, "
-    "  AVG(CASE WHEN r.status = 'Active' THEN r.latency END) AS avg_latency, "
-    "  MIN(CASE WHEN r.status = 'Active' THEN r.checked_at END) AS first_seen, "
-    "  MAX(CASE WHEN r.status = 'Active' THEN r.checked_at END) AS last_seen, "
+    "  AVG(CASE WHEN r.status = ? THEN r.latency END) AS avg_latency, "
+    "  MIN(CASE WHEN r.status = ? THEN r.checked_at END) AS first_seen, "
+    "  MAX(CASE WHEN r.status = ? THEN r.checked_at END) AS last_seen, "
     "  MAX(r.checked_at) AS last_checked, "
     "  MAX(r.scan_id) AS last_scan_id, "
     "  COUNT(DISTINCT r.scan_id) AS scan_count "
     "FROM results r"
 )
+_ASSET_PARAMS = (HostStatus.ACTIVE.value,) * 3
 
 #: SQLite integers are signed 64-bit; a Counter64 above that is stored as unknown.
 _SQLITE_MAX_INT = 2**63 - 1
@@ -687,7 +690,7 @@ class Database:
         return [
             HostSnapshot(
                 ip=row["ip"],
-                status=row["status"],
+                status=HostStatus(row["status"]),
                 latency=row["latency"],
                 hostname=row["hostname"] or "",
                 mac=row["mac"] or "",
@@ -780,11 +783,12 @@ class Database:
             trend_rows = conn.execute(
                 "SELECT s.id, s.started_at, s.total, "
                 "  (SELECT COUNT(*) FROM results r "
-                "   WHERE r.scan_id = s.id AND r.status = 'Active') AS active, "
+                "   WHERE r.scan_id = s.id AND r.status = ?) AS active, "
                 "  (SELECT AVG(r.latency) FROM results r "
-                "   WHERE r.scan_id = s.id AND r.status = 'Active') AS avg_latency "
+                "   WHERE r.scan_id = s.id AND r.status = ?) AS avg_latency "
                 "FROM scans s WHERE s.status = 'complete' "
-                "ORDER BY s.id DESC LIMIT 15"
+                "ORDER BY s.id DESC LIMIT 15",
+                (HostStatus.ACTIVE.value, HostStatus.ACTIVE.value),
             ).fetchall()
 
             return {
@@ -797,7 +801,10 @@ class Database:
 
     def inventory(self) -> list[dict[str, Any]]:
         with self._session() as conn:
-            rows = [dict(row) for row in conn.execute(_ASSET_SQL + " GROUP BY r.ip").fetchall()]
+            rows = [
+                dict(row)
+                for row in conn.execute(_ASSET_SQL + " GROUP BY r.ip", _ASSET_PARAMS).fetchall()
+            ]
 
         rows.sort(key=lambda row: ip_sort_key(row["ip"]))
         return rows
@@ -807,7 +814,9 @@ class Database:
     def host_summary(self, ip: str) -> dict[str, Any] | None:
         """Everything the history says about one address, or ``None`` if never scanned."""
         with self._session() as conn:
-            row = conn.execute(_ASSET_SQL + " WHERE r.ip = ? GROUP BY r.ip", (ip,)).fetchone()
+            row = conn.execute(
+                _ASSET_SQL + " WHERE r.ip = ? GROUP BY r.ip", (*_ASSET_PARAMS, ip)
+            ).fetchone()
         return dict(row) if row else None
 
     def host_results(self, ip: str, limit: int = 200) -> list[dict[str, Any]]:
@@ -1091,7 +1100,7 @@ class Database:
     @staticmethod
     def _avg_latency(conn: sqlite3.Connection, scan_id: int) -> float | None:
         value = conn.execute(
-            "SELECT AVG(latency) FROM results WHERE scan_id = ? AND status = 'Active'",
-            (scan_id,),
+            "SELECT AVG(latency) FROM results WHERE scan_id = ? AND status = ?",
+            (scan_id, HostStatus.ACTIVE.value),
         ).fetchone()[0]
         return round(value, 2) if value is not None else None
