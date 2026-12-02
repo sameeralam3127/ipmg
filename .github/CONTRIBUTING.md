@@ -255,21 +255,87 @@ contributor — it does not mean anything is wrong with your pull request.
 
 ## How releases happen
 
-Releases are fully automated; you never bump a version by hand.
+The commits decide the version; you never bump a version by hand. A maintainer
+decides when it is published: nothing reaches PyPI, the tags or the image
+registries until they approve the release run.
 
 1. A pull request is squash-merged into `main`.
-2. The **Publish** workflow runs the full test matrix.
-3. [python-semantic-release](https://python-semantic-release.readthedocs.io/)
-   reads the commits since the last tag. If any of them call for a release, it
-   updates the version in `pyproject.toml` and `src/ipmg/__init__.py`, adds an
-   entry to [CHANGELOG.md](CHANGELOG.md), and pushes a
-   `chore(release): X.Y.Z` commit and a `vX.Y.Z` tag.
-4. The package is built, attached to a GitHub release, and published to
-   [PyPI](https://pypi.org/project/ipmg/) with trusted publishing — no API
-   tokens are stored in the repository.
+2. The **Publish** workflow runs the full test matrix, the core-install check,
+   and the release-assets check on the merged commit, the *candidate*.
+3. The **release candidate** job asks
+   [python-semantic-release](https://python-semantic-release.readthedocs.io/)
+   for the next version, without changing anything. A release is offered only
+   if a commit since the last tag calls for one and the candidate is still the
+   tip of `main`. Its job summary shows the candidate commit and the tag.
+4. When a release is offered, the **docker candidate** jobs build and
+   smoke-test the image on both platforms from the candidate commit.
+5. Once every check has passed, the **release** job waits for approval of the
+   `pypi` deployment. The run shows *Waiting*, with a **Review deployments**
+   button.
+6. After approval, the release job checks that `main` still points at the
+   candidate, then semantic-release updates the version in `pyproject.toml`
+   and `src/ipmg/__init__.py`, adds an entry to [CHANGELOG.md](CHANGELOG.md),
+   and pushes a `chore(release): X.Y.Z` commit and a `vX.Y.Z` tag.
+7. The package is built, attached to a GitHub release, and published to
+   [PyPI](https://pypi.org/project/ipmg/) with trusted publishing; no API
+   tokens are stored in the repository. The image is rebuilt from the tag,
+   smoke-tested again, and pushed to GHCR and Docker Hub.
 
-If none of the new commits are `feat`, `fix`, `perf`, or breaking, the run
-ends with "No release will be made".
+If none of the new commits are `feat`, `fix`, `perf`, or breaking, the
+candidate job reports "No release" and no approval is requested. Commit bodies
+count too: a squash-merge body with a `* fix: ...` line calls for a release.
+
+Pull requests never publish: the candidate and release jobs run only for
+pushes and manual runs on `main` (and `v4`), and the `pypi` environment only
+deploys from those branches.
+
+### Approving a release (maintainers)
+
+Open the waiting Publish run (Actions → Publish), read the **release
+candidate** summary, then **Review deployments** → tick `pypi` → **Approve and
+deploy**. Approve only the newest waiting run:
+
+- **An approval publishes its own run's commit, nothing else.** It cannot be
+  carried to another commit. If `main` moved after the run started (another
+  merge while the approval waited), the release job stops with "Candidate
+  superseded" before pushing anything.
+- **Reject older waiting runs.** The newest run on `main` releases every
+  unreleased commit, so the older ones have nothing left to do. Only one
+  release job runs at a time; a newer run's release waits behind an older one
+  that is still waiting, so reject the older one to let it through. If an
+  older one is approved by mistake, it fails safely as above.
+- **A rejected release, or one that failed before pushing its tag,** is
+  retried from the newest run on `main`: re-run its failed jobs (a new
+  approval is requested), or start a fresh run with Actions → Publish →
+  **Run workflow** on `main`. That validates the current tip again and offers
+  it for release. Approval requests expire after 30 days.
+- **A release that failed after pushing its tag** cannot be re-run: `main`
+  now ends in the release commit, so the candidate check stops it. Finish
+  that release by hand.
+- A merge while an approved release is running still aborts it with "Upstream
+  branch has changed"; the run for that merge then offers the release.
+
+### One-time setup of the approval gate (maintainers)
+
+The workflow only names the environment. The approval rule lives in the
+repository settings, and until it is set the release job starts without
+waiting, as it did before:
+
+1. **Settings** → **Environments** → **pypi**.
+2. **Deployment protection rules** → tick **Required reviewers**, add yourself
+   (the maintainer), and leave **Prevent self-review** off: you are the only
+   reviewer and you merge your own pull requests.
+3. Untick **Allow administrators to bypass configured protection rules**
+   (it is ticked today), so the approval cannot be skipped either.
+4. **Deployment branches and tags** stays at **Selected branches and tags**
+   with `main` and `v4`.
+5. **Save protection rules**.
+
+Keep the gate on the environment, not on the branch. semantic-release pushes
+its `chore(release)` commit and tag straight to `main`, and GitHub Actions
+cannot bypass a ruleset on this repository. A ruleset that requires pull
+requests, reviews or status checks on `main` rejects that push and stops every
+release.
 
 ---
 
