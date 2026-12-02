@@ -26,6 +26,8 @@ def isolate_user_config(tmp_path, monkeypatch):
     test that cares about it writes its own.
     """
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    # And a service's .env file, which every command would otherwise read.
+    monkeypatch.delenv("IPMG_ENV_FILE", raising=False)
 
 
 @pytest.fixture(autouse=True)

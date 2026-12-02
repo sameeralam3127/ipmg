@@ -37,6 +37,7 @@ ipmg.log
 *.csv
 *.json
 !tests/snapshots/*.json
+!tests/snapshots/notify/*.json
 
 # But allow sample Excel in repo if needed:
 # !Sample Data/
@@ -85,3 +86,6 @@ build/
 
 # Local GitHub Pages preview (see README)
 _site/
+
+# Local settings with secrets (see .env.example)
+.env

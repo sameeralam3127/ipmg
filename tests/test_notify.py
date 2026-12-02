@@ -1,6 +1,9 @@
 import json
+import os
 import threading
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +24,7 @@ from ipmg.infrastructure.notify import (
     teams_payload,
     webhook_payload,
 )
+from ipmg.reporting import notification
 from ipmg.utils.helpers import console
 
 SLACK_URL = "https://hooks.slack.com/services/T000/B000/secret-token"
@@ -256,13 +260,39 @@ def test_smtp_user_with_security_none_is_allowed_for_loopback_hosts(loopback_hos
 
 # ---------------------------------------------------------------- messages
 
+SNAPSHOTS = Path(__file__).parent / "snapshots" / "notify"
+MACHINE = "monitor-01"
+
+
+@pytest.fixture()
+def pinned_version(monkeypatch):
+    """Snapshots must not change with every release."""
+    monkeypatch.setattr(notification, "__version__", "4.9.0")
+    monkeypatch.setattr(notify, "__version__", "4.9.0")
+
+
+def matches_snapshot(name, content):
+    """Compare with tests/snapshots/notify/<name>; UPDATE_NOTIFY_SNAPSHOTS=1 rewrites it."""
+    path = SNAPSHOTS / name
+    if os.environ.get("UPDATE_NOTIFY_SNAPSHOTS"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return content == path.read_text(encoding="utf-8")
+
+
+def as_json(payload):
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+SMTP = SmtpSettings("mail", 587, "starttls", "ipmg@example.test", ("ops@example.test",))
+
 
 def test_headline_counts_changes_by_severity(diff):
     assert headline(diff) == "3 changes (1 critical, 1 warning, 1 info) in targets.txt"
 
 
 def test_webhook_payload_carries_the_whole_change_report(diff):
-    payload = webhook_payload(diff, Severity.WARNING)
+    payload = webhook_payload(diff, Severity.WARNING, MACHINE)
 
     assert payload["event"] == "ipmg.changes"
     assert payload["min_severity"] == "warning"
@@ -275,12 +305,58 @@ def test_webhook_payload_carries_the_whole_change_report(diff):
     json.dumps(payload)
 
 
-def test_slack_payload_lists_changes_most_severe_first(diff):
-    payload = slack_payload(diff)
-    body = payload["blocks"][-1]["text"]["text"]
+def test_webhook_payload_only_gains_fields(diff):
+    payload = webhook_payload(diff, Severity.WARNING, MACHINE)
 
-    assert payload["text"].startswith("IPMG: 3 changes")
-    assert body.splitlines()[0].startswith("• [critical] 10.0.0.1 (gateway): Host offline")
+    assert {"event", "ipmg_version", "headline", "min_severity", "summary", "changes"} <= set(
+        payload
+    )
+    assert payload["headline"] == "3 changes (1 critical, 1 warning, 1 info) in targets.txt"
+    assert payload["highest_severity"] == "critical"
+    assert payload["scanned_by"] == MACHINE
+
+
+def test_slack_payload_matches_snapshot(diff, pinned_version):
+    assert matches_snapshot("slack.json", as_json(slack_payload(diff, MACHINE)))
+
+
+def test_teams_payload_matches_snapshot(diff, pinned_version):
+    assert matches_snapshot("teams.json", as_json(teams_payload(diff, MACHINE)))
+
+
+def test_email_parts_match_snapshots(diff, pinned_version):
+    message = email_message(diff, SMTP, MACHINE)
+    text = message.get_body(("plain",)).get_content()
+    html_part = message.get_body(("html",)).get_content()
+
+    assert matches_snapshot("email.txt", text)
+    assert matches_snapshot("email.html", html_part)
+
+
+def test_slack_shows_the_severity_at_a_glance_and_the_source_once(diff):
+    payload = slack_payload(diff, MACHINE)
+    [attachment] = payload["attachments"]
+    blocks_text = json.dumps(attachment["blocks"])
+
+    assert payload["text"] == "[IPMG] CRITICAL: 3 changes in targets.txt"
+    assert attachment["color"] == notification.SLACK_COLORS[Severity.CRITICAL]
+    assert blocks_text.count("targets.txt") == 1
+    headings = [
+        block["text"]["text"].splitlines()[0]
+        for block in attachment["blocks"]
+        if block["type"] == "section" and "text" in block
+    ][1:]
+    assert headings == ["*Critical (1)*", "*Warning (1)*", "*Info (1)*"]
+    assert attachment["blocks"][-1]["elements"][0]["text"].endswith(f"scanned on {MACHINE}")
+
+
+def test_a_change_leaves_out_the_parts_it_does_not_have(diff):
+    text = email_message(diff, SMTP, MACHINE).get_body(("plain",)).get_content()
+
+    assert "10.0.0.1 (gateway) — Host offline: Active → Timeout" in text
+    # No hostname, no previous value: no "()" and no dangling arrow.
+    assert "10.0.0.3 — New host: Active" in text
+    assert "()" not in text
 
 
 def test_slack_payload_escapes_control_characters():
@@ -289,51 +365,138 @@ def test_slack_payload_escapes_control_characters():
         [HostSnapshot("10.0.0.1", "Timeout", None, "<!channel>")],
     )
 
-    body = slack_payload(diff)["blocks"][-1]["text"]["text"]
+    dumped = json.dumps(slack_payload(diff, MACHINE))
 
-    assert "<!channel>" not in body
-    assert "&lt;!channel&gt;" in body
+    assert "<!channel>" not in dumped
+    assert "&lt;!channel&gt;" in dumped
+
+
+def test_teams_payload_escapes_markdown():
+    diff = make_diff(
+        [HostSnapshot("10.0.0.1", "Active", 1.0, "*db*_[x](http://e.test)")],
+        [HostSnapshot("10.0.0.1", "Timeout", None, "*db*_[x](http://e.test)")],
+    )
+
+    body = teams_payload(diff, MACHINE)["attachments"][0]["content"]["body"]
+    changes = next(block["text"] for block in body if block.get("text", "").startswith("- "))
+
+    assert r"\*db\*\_\[x\](http://e.test)" in changes
+
+
+def test_teams_groups_changes_with_severity_colors(diff):
+    card = teams_payload(diff, MACHINE)["attachments"][0]["content"]
+    headings = [
+        (block["text"], block["color"])
+        for block in card["body"]
+        if block.get("weight") == "Bolder" and block.get("spacing") == "Medium"
+    ]
+    facts = next(block for block in card["body"] if block["type"] == "FactSet")["facts"]
+
+    assert headings == [
+        ("Critical (1)", "Attention"),
+        ("Warning (1)", "Warning"),
+        ("Info (1)", "Accent"),
+    ]
+    assert [fact["title"] for fact in facts] == [
+        "Source",
+        "Hosts",
+        "Baseline",
+        "Current",
+        "Scanned by",
+    ]
+
+
+def test_a_comparison_across_sources_names_both():
+    diff = compare_snapshots(
+        [HostSnapshot("10.0.0.1", "Active", 1.0)],
+        [HostSnapshot("10.0.0.1", "Timeout", None)],
+        baseline_ref=ScanRef(id=1, source="lan.txt"),
+        current_ref=ScanRef(id=2, source="discover 10.0.0.0/24"),
+    )
+
+    note = notification.from_diff(diff, machine=MACHINE)
+
+    assert dict(note.facts)["Source"] == "lan.txt → discover 10.0.0.0/24"
 
 
 def test_chat_messages_cap_the_number_of_changes_listed():
     many = make_diff([], [HostSnapshot(f"10.0.1.{n}", "Active", 1.0) for n in range(1, 31)])
 
-    slack_body = slack_payload(many)["blocks"][-1]["text"]["text"]
-    teams_body = teams_payload(many)["attachments"][0]["content"]["body"][-1]["text"]
+    slack = json.dumps(slack_payload(many, MACHINE), ensure_ascii=False)
+    teams = json.dumps(teams_payload(many, MACHINE), ensure_ascii=False)
+    email = email_message(many, SMTP, MACHINE).get_body(("plain",)).get_content()
 
-    assert slack_body.count("\n•") + 1 == notify.MAX_LISTED_CHANGES
-    assert slack_body.endswith("…and 10 more")
-    assert teams_body.endswith("…and 10 more")
+    assert slack.count("• ") == notification.MAX_LISTED_CHANGES
+    assert "…and 10 more" in slack
+    assert "…and 10 more" in teams
+    # Email has no size limit, so it lists every change.
+    assert email.count("New host") == 30
 
 
-def test_slack_section_stays_within_slacks_limit():
+def test_slack_payload_stays_within_block_kit_limits():
     long_name = "h" * 400
     many = make_diff([], [HostSnapshot(f"10.0.1.{n}", "Active", 1.0, long_name) for n in range(20)])
+    many = compare_snapshots(
+        [],
+        [HostSnapshot(f"10.0.1.{n}", "Active", 1.0, long_name) for n in range(20)],
+        current_ref=ScanRef(id=2, source="s" * 3000),
+    )
 
-    body = slack_payload(many)["blocks"][-1]["text"]["text"]
+    payload = slack_payload(many, MACHINE)
+    blocks = payload["attachments"][0]["blocks"]
 
-    assert len(body) <= notify.SLACK_SECTION_LIMIT
-    assert body.endswith("…")
-
-
-def test_teams_payload_is_an_adaptive_card(diff):
-    attachment = teams_payload(diff)["attachments"][0]
-    card = attachment["content"]
-
-    assert attachment["contentType"] == "application/vnd.microsoft.card.adaptive"
-    assert card["type"] == "AdaptiveCard"
-    assert card["body"][2]["facts"][0]["value"].startswith("#1")
-    assert "- [critical] 10.0.0.1 (gateway): Host offline" in card["body"][-1]["text"]
+    assert len(blocks) <= 50
+    for block in blocks:
+        if block["type"] == "header":
+            assert len(block["text"]["text"]) <= notification.SLACK_HEADER_LIMIT
+        if block["type"] == "section" and "text" in block:
+            assert len(block["text"]["text"]) <= notification.SLACK_SECTION_LIMIT
+        for field in block.get("fields", []):
+            assert len(field["text"]) <= notification.SLACK_FIELD_LIMIT
+    assert any(block.get("text", {}).get("text", "").endswith("…") for block in blocks)
 
 
-def test_email_body_is_the_markdown_change_report(diff):
-    settings = SmtpSettings("mail", 587, "starttls", "ipmg@example.test", ("ops@example.test",))
+def test_email_carries_the_standard_headers(diff):
+    message = email_message(diff, SMTP, MACHINE)
 
-    message = email_message(diff, settings)
-
-    assert message["Subject"] == "IPMG: 3 changes (1 critical, 1 warning, 1 info) in targets.txt"
+    assert message["Subject"] == "[IPMG] CRITICAL: 3 changes in targets.txt"
+    assert message["From"] == "IPMG <ipmg@example.test>"
     assert message["To"] == "ops@example.test"
-    assert message.get_content().startswith("# IPMG Change Report")
+    assert parsedate_to_datetime(message["Date"]) is not None
+    assert message["Message-ID"].endswith("@example.test>")
+    assert message["Auto-Submitted"] == "auto-generated"
+    assert message["X-IPMG-Severity"] == "critical"
+
+
+def test_email_is_plain_text_and_html(diff):
+    message = email_message(diff, SMTP, MACHINE)
+
+    assert message.get_content_type() == "multipart/alternative"
+    assert [part.get_content_type() for part in message.iter_parts()] == [
+        "text/plain",
+        "text/html",
+    ]
+    text = message.get_body(("plain",)).get_content()
+    # Readable as is: no Markdown headings or table rows.
+    assert not any(line.startswith(("#", "|")) for line in text.splitlines())
+    assert "| ---" not in text
+    assert text.startswith("IPMG: 3 network changes detected\n")
+
+
+def test_email_keeps_a_sender_display_name():
+    settings = SmtpSettings("mail", 587, "starttls", "Ops Monitor <ops@x.test>", ("a@x.test",))
+    diff = make_diff([], [HostSnapshot("10.0.0.9", "Active", 1.0)])
+
+    assert email_message(diff, settings, MACHINE)["From"] == "Ops Monitor <ops@x.test>"
+
+
+def test_email_html_escapes_hostnames():
+    diff = make_diff([], [HostSnapshot("10.0.0.9", "Active", 1.0, "<script>x</script>")])
+
+    html_part = email_message(diff, SMTP, MACHINE).get_body(("html",)).get_content()
+
+    assert "<script>" not in html_part
+    assert "&lt;script&gt;" in html_part
 
 
 # ---------------------------------------------------------------- sending
@@ -570,7 +733,8 @@ def test_send_email_allows_cleartext_auth_on_loopback_host(diff, fake_smtp):
     assert fake_smtp[0].calls == [("login", "u", "pw"), ("send", "ops@x.test"), "quit"]
 
 
-def test_send_alert_reaches_every_destination_whatever_the_severity_filter():
+def test_send_alert_reaches_every_destination_whatever_the_severity_filter(monkeypatch):
+    monkeypatch.setattr(notify, "scanned_by", lambda: MACHINE)
     posts, mails = [], []
     options = NotifyOptions(
         webhook_url="https://example.test/hook",
@@ -591,14 +755,22 @@ def test_send_alert_reaches_every_destination_whatever_the_severity_filter():
 
     assert failed == []
     by_url = dict(posts)
-    assert by_url["https://example.test/hook"]["event"] == "ipmg.scan_failed"
-    assert by_url["https://example.test/hook"]["severity"] == "critical"
-    assert by_url["https://example.test/slack"]["text"] == "IPMG: IPMG could not scan"
+    hook = by_url["https://example.test/hook"]
+    assert (hook["event"], hook["severity"], hook["scanned_by"]) == (
+        "ipmg.scan_failed",
+        "critical",
+        MACHINE,
+    )
+    slack = by_url["https://example.test/slack"]
+    assert slack["text"] == "[IPMG] CRITICAL: IPMG could not scan"
+    assert slack["attachments"][0]["color"] == notification.SLACK_COLORS[Severity.CRITICAL]
     card = by_url["https://example.test/teams"]["attachments"][0]["content"]
     assert card["body"][1]["text"] == "Input file 'targets.csv' was not found."
     [message] = mails
-    assert message["Subject"] == "IPMG: IPMG could not scan"
-    assert "was not found" in message.get_content()
+    assert message["Subject"] == "[IPMG] CRITICAL: IPMG could not scan"
+    assert message["Auto-Submitted"] == "auto-generated"
+    assert "was not found" in message.get_body(("plain",)).get_content()
+    assert f"scanned on {MACHINE}" in message.get_body(("html",)).get_content()
 
 
 def test_send_alert_without_destinations_sends_nothing():

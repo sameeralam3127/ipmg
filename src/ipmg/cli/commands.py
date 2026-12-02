@@ -6,7 +6,7 @@ import logging
 import sys
 from collections.abc import Callable
 
-from ipmg.cli import completion, config
+from ipmg.cli import completion, config, envfile
 from ipmg.cli.parser import (
     build_completion_parser,
     build_diff_parser,
@@ -270,9 +270,13 @@ def _dispatch(argv: list[str]):
 def run(argv: list[str] | None = None) -> int:
     """Entry point: returns the process exit code."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    handler, handler_argv = _dispatch(argv)
 
     try:
+        # Before any command parses its arguments: --notify-slack with no
+        # value, IPMG_WEB_TOKEN and the SNMP keys all read the environment.
+        argv, env_file = envfile.take_flag(argv)
+        envfile.load(env_file)
+        handler, handler_argv = _dispatch(argv)
         return handler(handler_argv)
     except HostsDownError as exc:
         # Not an error: the scan finished and wrote its reports, but failed

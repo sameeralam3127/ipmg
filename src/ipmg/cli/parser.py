@@ -7,6 +7,7 @@ import argparse
 from ipmg import __version__
 from ipmg.cli.completion import SHELLS
 from ipmg.cli.config import add_config_arguments, config_help
+from ipmg.cli.envfile import add_env_file_argument
 from ipmg.core.discovery import DISCOVERY_FAMILIES
 from ipmg.core.engine import DEFAULT_DNS_TIMEOUT_S, PROBE_METHODS
 from ipmg.core.httpcheck import DEFAULT_EXPECT, DEFAULT_HTTP_TIMEOUT_S, HTTP_METHODS, parse_expect
@@ -248,7 +249,7 @@ def _add_notify_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="ADDRESS",
         help=(
-            "Email the Markdown change report to these addresses "
+            "Email the change report to these addresses "
             f"(or the comma-separated ${ENV_EMAIL}). Needs --smtp-host."
         ),
     )
@@ -635,6 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_config_arguments(parser)
     _add_notify_arguments(parser)
     parser.set_defaults(history=True)
+    add_env_file_argument(parser)
     return parser
 
 
@@ -706,6 +708,7 @@ def build_web_parser() -> argparse.ArgumentParser:
     )
     _add_database_argument(parser)
     parser.add_argument("--verbose", action="store_true")
+    add_env_file_argument(parser)
     return parser
 
 
@@ -730,6 +733,7 @@ def build_history_parser() -> argparse.ArgumentParser:
     )
     _add_database_argument(parser)
     parser.add_argument("--verbose", action="store_true")
+    add_env_file_argument(parser)
     return parser
 
 
@@ -774,6 +778,7 @@ def build_prune_parser() -> argparse.ArgumentParser:
     )
     _add_database_argument(parser)
     parser.add_argument("--verbose", action="store_true")
+    add_env_file_argument(parser)
     return parser
 
 
@@ -808,6 +813,7 @@ def build_wake_parser() -> argparse.ArgumentParser:
         help=f"UDP port (default: {DEFAULT_WAKE_PORT}; 7 is the other common choice).",
     )
     parser.add_argument("--verbose", action="store_true")
+    add_env_file_argument(parser)
     return parser
 
 
@@ -869,4 +875,5 @@ def build_diff_parser() -> argparse.ArgumentParser:
     _add_diff_threshold_arguments(parser)
     _add_notify_arguments(parser)
     parser.add_argument("--verbose", action="store_true")
+    add_env_file_argument(parser)
     return parser

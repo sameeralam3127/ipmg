@@ -241,8 +241,8 @@ def test_run_scan_notifies_on_every_interval_pass_that_changes(
     # Pass 1 has no baseline and pass 3 changed nothing, so only 2 and 4 alert.
     headlines = [payload["text"] for _url, payload in captured_posts]
     assert headlines == [
-        "IPMG: 1 change (1 critical) in targets.csv",
-        "IPMG: 1 change (1 warning) in targets.csv",
+        "[IPMG] CRITICAL: 1 change in targets.csv",
+        "[IPMG] WARNING: 1 change in targets.csv",
     ]
 
 
