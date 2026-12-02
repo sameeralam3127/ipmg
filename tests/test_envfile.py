@@ -7,6 +7,15 @@ from ipmg.exceptions import ConfigError
 from ipmg.utils.helpers import console
 
 
+@pytest.fixture(autouse=True)
+def wide_console():
+    """Wider than any temporary path, which the console would otherwise wrap."""
+    previous = console.width
+    console.width = 2000
+    yield
+    console.width = previous
+
+
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     """An empty config home and working folder, so the real ones never leak in."""
@@ -139,12 +148,8 @@ def test_a_malformed_line_names_its_line_but_not_its_contents(home):
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_a_file_others_can_read_is_warned_about(home, capsys):
     path = write(home / "ipmg" / ".env", "IPMG_SMTP_HOST=x\n", mode=0o644)
-    previous = console.width
-    console.width = 200
-    try:
-        envfile.load(None, {})
-    finally:
-        console.width = previous
+
+    envfile.load(None, {})
 
     out = capsys.readouterr().out
     assert str(path) in out
