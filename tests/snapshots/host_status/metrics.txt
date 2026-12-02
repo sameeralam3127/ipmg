@@ -1,0 +1,49 @@
+# HELP ipmg_build_info IPMG version serving these metrics (always 1).
+# TYPE ipmg_build_info gauge
+ipmg_build_info{version="VERSION"} 1
+# HELP ipmg_host_up 1 if the host answered in its source's latest scan, else 0.
+# TYPE ipmg_host_up gauge
+ipmg_host_up{source="lan.txt",ip="10.0.0.1"} 1
+ipmg_host_up{source="lan.txt",ip="10.0.0.2"} 0
+ipmg_host_up{source="lan.txt",ip="10.0.0.3"} 0
+ipmg_host_up{source="lan.txt",ip="10.0.0.4"} 0
+ipmg_host_up{source="lan.txt",ip="10.0.0.5"} 0
+ipmg_host_up{source="lan.txt",ip="10.0.0.6"} 0
+ipmg_host_up{source="lan.txt",ip="10.0.0.7"} 1
+# HELP ipmg_host_latency_seconds Round-trip time in the latest scan, hosts that answered.
+# TYPE ipmg_host_latency_seconds gauge
+ipmg_host_latency_seconds{source="lan.txt",ip="10.0.0.1"} 0.00125
+ipmg_host_latency_seconds{source="lan.txt",ip="10.0.0.7"} 0.0035
+# HELP ipmg_host_open_ports Open TCP ports found, for scans that checked ports.
+# TYPE ipmg_host_open_ports gauge
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.1"} 2
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.2"} 0
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.3"} 0
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.4"} 0
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.5"} 0
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.6"} 0
+ipmg_host_open_ports{source="lan.txt",ip="10.0.0.7"} 0
+# HELP ipmg_host_info The host's reverse DNS name in the latest scan (always 1).
+# TYPE ipmg_host_info gauge
+ipmg_host_info{source="lan.txt",ip="10.0.0.1",hostname="gw.lan"} 1
+ipmg_host_info{source="lan.txt",ip="10.0.0.3",hostname="printer.lan"} 1
+# HELP ipmg_scan_hosts Hosts in the source's latest scan, by status.
+# TYPE ipmg_scan_hosts gauge
+ipmg_scan_hosts{source="lan.txt",status="Active"} 2
+ipmg_scan_hosts{source="lan.txt",status="Error"} 1
+ipmg_scan_hosts{source="lan.txt",status="Inactive"} 1
+ipmg_scan_hosts{source="lan.txt",status="Invalid IP"} 1
+ipmg_scan_hosts{source="lan.txt",status="Timeout"} 1
+ipmg_scan_hosts{source="lan.txt",status="Unreachable"} 1
+# HELP ipmg_scan_duration_seconds How long the source's latest scan took.
+# TYPE ipmg_scan_duration_seconds gauge
+ipmg_scan_duration_seconds{source="lan.txt"} 4.321
+# HELP ipmg_scan_timestamp_seconds When the source's latest scan finished (Unix time).
+# TYPE ipmg_scan_timestamp_seconds gauge
+ipmg_scan_timestamp_seconds{source="lan.txt"} TIMESTAMP
+# HELP ipmg_scans_total Completed scans stored for the source.
+# TYPE ipmg_scans_total counter
+ipmg_scans_total{source="lan.txt"} 1
+# HELP ipmg_metrics_sources_omitted Sources left out by the --metrics-sources limit.
+# TYPE ipmg_metrics_sources_omitted gauge
+ipmg_metrics_sources_omitted 0
