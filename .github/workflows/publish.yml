@@ -8,19 +8,27 @@ on:
     # A docs-only PR cannot break the package, so it skips the 8-job matrix.
     paths-ignore:
       - "**.md"
+  # Actions -> Publish -> Run workflow, on main: validates the branch tip and
+  # offers it for release again, for example after a rejected or expired
+  # approval. Any other branch runs the checks only.
+  workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # The python-semantic-release the candidate job asks for the next version.
+  # Keep it at the version of the release job's action, pinned below.
+  PSR_VERSION: "10.7.0"
 
-# Read-only by default; only the release job is granted write access.
+# Read-only by default; only the release and image jobs, which run after an
+# approval, are granted write access.
 permissions:
   contents: read
 
-# A new push to a PR supersedes its previous run. Runs on main queue instead:
-# cancelling one mid-release could leave a tag and GitHub release whose
-# version never reached PyPI or GHCR.
+# A new push to a PR supersedes its previous run. Every push and manual run on
+# a branch gets its own group, so a release waiting for approval never holds
+# up the checks on newer commits; the release job queues on its own group.
 concurrency:
-  group: publish-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('publish-{0}', github.ref) || format('publish-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -167,12 +175,150 @@ jobs:
           done
           test "$(wc -l < SHA256SUMS)" -eq "$(find . -type f ! -name SHA256SUMS | wc -l)"
 
-  release:
-    needs: [test, core-install, release-assets]
+  candidate:
+    # Read-only: would this commit cut a release, and is it still the tip of
+    # its branch? Only then is an approval requested, so docs and ci pushes,
+    # and commits that a newer push has already superseded, ask for nothing.
     # main cuts releases; v4 cuts 4.0.0 betas (the branch groups in pyproject.toml).
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v4')
+    name: release candidate
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v4')
     runs-on: ubuntu-latest
-    environment: pypi
+
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+
+    steps:
+      # The branch, so semantic-release finds its release group, reset to the
+      # commit this run is for.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the candidate commit
+        run: git reset --hard "$GITHUB_SHA"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install python-semantic-release
+        run: python -m pip install "python-semantic-release==$PSR_VERSION"
+
+      # --print-tag changes nothing. It prints the tag the next release would
+      # get, or the last release's tag when no commit since calls for one.
+      # Without GITHUB_OUTPUT, it cannot add its own outputs to this step's.
+      - name: Next version and branch tip
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(env -u GITHUB_OUTPUT semantic-release version --print-tag 2>/dev/null | tail -n 1)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+
+          if [ -z "$tag" ] || git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            release=false
+            decision="No release: no commit since ${tag:-the last release} calls for one."
+          elif [ "$tip" != "$GITHUB_SHA" ]; then
+            release=false
+            decision="Superseded: $GITHUB_REF_NAME has moved on to $tip. The Publish run for that commit offers $tag instead."
+          else
+            release=true
+            decision="$tag is ready to publish. Once every check passes, approve the pypi deployment in this run to release it."
+          fi
+
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release candidate::$decision"
+          {
+            echo "## Release candidate"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Candidate commit | \`$GITHUB_SHA\` |"
+            echo "| Branch tip now | \`$tip\` |"
+            echo "| Tag semantic-release computes | \`${tag:-none}\` |"
+            echo "| Release | $release |"
+            echo
+            echo "$decision"
+            if [ "$release" = "true" ]; then
+              echo
+              echo "Tests, the core install, the release assets and the Docker"
+              echo "images must all pass on this commit before the approval is"
+              echo "requested. An approval publishes this commit only: if"
+              echo "$GITHUB_REF_NAME moves before the release job starts, it fails"
+              echo "without publishing anything."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker-candidate:
+    # The image gate: the candidate commit's image must build and pass the
+    # smoke test on both platforms before anything is published. The release
+    # image is rebuilt from the release tag later, from this cache.
+    needs: candidate
+    if: needs.candidate.outputs.release == 'true'
+    name: docker candidate (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Platform name for the cache
+        id: platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: echo "pair=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ipmg:candidate
+          cache-from: type=gha,scope=docker-${{ steps.platform.outputs.pair }}
+          cache-to: type=gha,mode=max,scope=docker-${{ steps.platform.outputs.pair }}
+
+      - name: Smoke-test the image
+        run: .github/scripts/docker-smoke.sh ipmg:candidate
+
+  release:
+    # Publishes the tag, the GitHub release and the PyPI package, and starts
+    # the image jobs below. Waits for a maintainer to approve the pypi
+    # deployment (Settings -> Environments -> pypi -> Required reviewers), and
+    # only after every check above has passed on the candidate commit.
+    needs: [test, core-install, release-assets, candidate, docker-candidate]
+    if: needs.candidate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: ${{ steps.release.outputs.link }}
+
+    # One release at a time per branch, and never cancelled once started: a
+    # cancelled release could leave a tag and GitHub release whose version
+    # never reached PyPI or GHCR. A newer run's release waits here instead.
+    concurrency:
+      group: publish-release-${{ github.ref }}
+      cancel-in-progress: false
 
     # contents: push the release commit, tag and GitHub release.
     # id-token: PyPI trusted publishing (OIDC), and the signing identity for
@@ -190,8 +336,20 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
+      # The approval was given for this run's commit. If the branch has moved
+      # since (a merge while the approval waited), publishing would release a
+      # commit nobody approved, or one the checks above never saw. Stop before
+      # anything is pushed; the newest Publish run releases everything.
+      - name: Refuse a candidate that is no longer the branch tip
+        run: |
+          tip=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error title=Candidate superseded::$GITHUB_REF_NAME moved from the approved commit $GITHUB_SHA to $tip. Nothing was published. Approve the Publish run for $tip instead."
+            exit 1
+          fi
+
       - name: Force branch to workflow SHA
-        run: git reset --hard ${{ github.sha }}
+        run: git reset --hard "$GITHUB_SHA"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
