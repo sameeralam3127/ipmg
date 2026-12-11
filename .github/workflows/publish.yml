@@ -55,7 +55,7 @@ jobs:
       # uv resolves and installs the dev extra in seconds, where pip took
       # most of a minute per job; its cache is shared across the matrix.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
@@ -151,7 +151,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Build and collect the release assets
         run: |
@@ -223,7 +223,7 @@ jobs:
       # installers check what they download against this file.
       - name: Set up uv
         if: steps.release.outputs.released == 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Collect the release assets and write SHA256SUMS
         if: steps.release.outputs.released == 'true'
