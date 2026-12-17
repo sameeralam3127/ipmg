@@ -9,7 +9,8 @@ See also the [FAQ](FAQ.md).
 [Installing](#installing) ·
 [Scanning](#scanning) ·
 [Input files](#input-files) ·
-[IPMG Web](#ipmg-web)
+[IPMG Web](#ipmg-web) ·
+[Upgrades, backups and recovery](#upgrades-backups-and-recovery)
 
 ---
 
@@ -178,3 +179,79 @@ the last release that supports it. RHEL 9 (3.9), RHEL 8 and SLES 15 (3.6), and
 Ubuntu 20.04 (3.8) are the usual cases. Use the one-line installer, or
 `uv tool install --python ">=3.10" "ipmg[web]"`, or a newer Python from your
 distribution ([details](INSTALL.md#python-310-or-newer)).
+
+---
+
+## Upgrades, backups and recovery
+
+The scan history is one SQLite file, `~/.ipmg/dashboard.db` unless `--db`
+names another (`/data/.ipmg/dashboard.db` in the Docker image). It records a
+schema version, and IPMG upgrades the file in place the first time a newer
+release opens it.
+
+### What happens on upgrade
+
+Each schema change is a numbered step. A step runs in its own transaction
+together with the version bump, so it is applied completely or not at all:
+a crash, a full disk, or a stopped container mid-upgrade leaves the file as
+the previous step left it, and the next start carries on from there. When the
+CLI and IPMG Web start at the same moment, one upgrades the file and the
+other waits for it. Scans, schedules, SLA targets, and maintenance windows
+keep their ids.
+
+A database from any earlier release (1.6 to 4.4) has no version yet. The
+first versioned IPMG adds whatever tables and columns it is missing, as
+earlier releases did on every start, and stamps it as version 1. Version 1
+is the 4.4 schema, so IPMG 4.4 and earlier can still open it.
+
+Upgrading takes a few milliseconds: on a test database with 100,000 result
+rows, the first open took about 11 ms.
+
+### Back up before upgrading
+
+Stop IPMG Web and any scheduled scans first, or use SQLite's online backup,
+which is safe while IPMG runs:
+
+```bash
+sqlite3 ~/.ipmg/dashboard.db ".backup '$HOME/ipmg-history-backup.db'"
+
+# Or, with IPMG stopped, copy the file and any -wal and -shm files beside it:
+cp ~/.ipmg/dashboard.db* /path/to/backup/
+
+# Docker: back up the volume with the container stopped
+docker stop ipmg
+docker run --rm -v ipmg-data:/data -v "$PWD":/backup alpine \
+  cp -a /data/.ipmg /backup/ipmg-history
+docker start ipmg
+```
+
+Copying only `dashboard.db` while IPMG runs can miss writes still in the
+`-wal` file.
+
+### `The scan history database ... is from a newer IPMG`
+
+The file was upgraded by a newer IPMG than the one now running, usually
+after a downgrade or when two installs share one `--db`. IPMG refuses to open
+it rather than guess, and changes nothing. The CLI prints this one line and
+exits with code 1, IPMG Web stops before it starts listening, and a scan
+still runs and writes its reports but is not stored.
+
+To recover, either:
+
+- run the newer IPMG again (`ipmg --version` on each install shows which is
+  which), or
+- restore the backup made before the upgrade, with IPMG stopped:
+  `cp /path/to/backup/dashboard.db ~/.ipmg/dashboard.db`, and delete any
+  `dashboard.db-wal` and `dashboard.db-shm` left next to it.
+
+Scans recorded since that backup are only in the newer file.
+
+### `Could not upgrade the scan history database ...`
+
+An upgrade step failed, and the message names the step and the SQLite error.
+That step was rolled back, so the file is still usable by the release that
+wrote it. Common causes are a full disk, a read-only directory, or a network
+share without file locking. Fix the cause and start IPMG again; it retries
+the step. If it keeps failing, restore a backup or point `--db` at a new file
+and [open an issue](https://github.com/sameeralam3127/ipmg/issues) with the
+message.
