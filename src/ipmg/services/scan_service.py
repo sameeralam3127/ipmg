@@ -27,6 +27,7 @@ from ipmg.core.httpcheck import (
     run_http_checks,
 )
 from ipmg.core.portscan import DEFAULT_PORTS
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import FileIOError, HistoryError, IPMGError
 from ipmg.infrastructure.file_io import (
     DEFAULT_INPUT_FILE,
@@ -338,7 +339,7 @@ def _poll_snmp(
     """Poll the hosts that answered, within ``--threads``, after the sweep."""
     from ipmg.core.snmp import poll_device
 
-    ips = [result.ip for result in results if result.status == "Active"]
+    ips = [result.ip for result in results if result.status == HostStatus.ACTIVE]
     if not ips:
         ui.blank()
         ui.note("SNMP: no host answered, so none was polled.")

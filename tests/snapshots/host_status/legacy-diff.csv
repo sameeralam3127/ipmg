@@ -1,0 +1,4 @@
+Change,Severity,IP Address,Hostname,Previous,Current,Delta (ms)
+Host offline,critical,10.0.0.2,nas.lan,Active,Timeout,
+Status changed,warning,10.0.0.4,,Timeout,Unreachable,
+Host back online,info,10.0.0.3,,Timeout,Active,

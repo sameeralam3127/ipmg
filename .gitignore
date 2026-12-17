@@ -38,6 +38,7 @@ ipmg.log
 *.json
 !tests/snapshots/*.json
 !tests/snapshots/notify/*.json
+!tests/snapshots/host_status/*
 
 # But allow sample Excel in repo if needed:
 # !Sample Data/

@@ -120,7 +120,7 @@ list each problem in `errors`:
 | `GET` | `/scans?limit=50` | Recent scans, newest first (`limit` 1-500) |
 | `POST` | `/scans` | Start a scan; returns `201` with `{"id", "total"}`, or `429` when `--max-scans` scans are already running |
 | `GET` | `/scans/{id}` | One scan, with status counts and average latency |
-| `GET` | `/scans/{id}/results?status=&search=` | Per-host results, optionally filtered by status (`Active`, `Inactive`, `Timeout`, `Error`) or IP/hostname substring |
+| `GET` | `/scans/{id}/results?status=&search=` | Per-host results, optionally filtered by status (`Active`, `Timeout`, `Inactive`, `Unreachable`, `Invalid IP`, or `Error`) or IP/hostname substring |
 | `POST` | `/scans/{id}/cancel` | Stop a running scan |
 | `DELETE` | `/scans/{id}` | Delete a scan and its results; returns `204`, or `409` while the scan is still running (cancel it first) |
 | `GET` | `/scans/{id}/http` | The HTTP checks the scan made (`ipmg --http-check`): status, time, final URL, failure |

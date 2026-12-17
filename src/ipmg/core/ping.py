@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import PingError
 
 #: Platforms whose ``ping -W`` expects milliseconds instead of seconds.
@@ -145,9 +146,9 @@ def _replies_before_deadline(output) -> float | None:
     return sum(times) / len(times) if times else None
 
 
-def ping_ip(ip: str, timeout: int, count: int) -> tuple[str, float | None]:
+def ping_ip(ip: str, timeout: int, count: int) -> tuple[HostStatus, float | None]:
     if not validate_ip(ip):
-        return "Invalid IP", None
+        return HostStatus.INVALID_IP, None
 
     cmd = build_ping_command(ip, timeout, count)
 
@@ -169,20 +170,20 @@ def ping_ip(ip: str, timeout: int, count: int) -> tuple[str, float | None]:
             answered = False
 
         if answered:
-            return "Active", latency
+            return HostStatus.ACTIVE, latency
 
         output = result.stdout.lower()
         if "unreachable" in output:
-            return "Unreachable", None
+            return HostStatus.UNREACHABLE, None
         if "timed out" in output:
-            return "Timeout", None
+            return HostStatus.TIMEOUT, None
 
-        return "Inactive", None
+        return HostStatus.INACTIVE, None
 
     except subprocess.TimeoutExpired as exc:
         latency = _replies_before_deadline(exc.stdout)
         if latency is not None:
-            return "Active", latency
-        return "Timeout", None
+            return HostStatus.ACTIVE, latency
+        return HostStatus.TIMEOUT, None
     except FileNotFoundError as exc:
         raise PingError(missing_ping_message()) from exc

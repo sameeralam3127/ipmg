@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from ipmg.core.neighbours import NeighbourCache, mac_and_vendor
 from ipmg.core.ping import ping_ip, validate_ip
 from ipmg.core.portscan import DEFAULT_PORTS, scan_ports, tcp_probe
+from ipmg.core.status import HostStatus
 from ipmg.exceptions import PingError
 from ipmg.utils.helpers import HostnameCache, clamp_int
 
@@ -69,7 +70,7 @@ class ScanConfig:
 @dataclass(frozen=True)
 class HostResult:
     ip: str
-    status: str
+    status: HostStatus
     latency: float | None
     hostname: str = ""
     open_ports: tuple[int, ...] = field(default_factory=tuple)
@@ -168,15 +169,15 @@ def _probe_host(
     """
     status, latency, method = _reachability(ip, config, port_executor)
     mac = vendor = ""
-    if neighbours is not None and status == "Active":
+    if neighbours is not None and status == HostStatus.ACTIVE:
         # The probe just made the OS resolve the host's MAC, if it is on a local link.
         mac, vendor = mac_and_vendor(neighbours, ip, time.perf_counter())
 
     hostname = ""
-    if cache is not None and (status == "Active" or not config.resolve_active_only):
+    if cache is not None and (status == HostStatus.ACTIVE or not config.resolve_active_only):
         hostname = cache.resolve(ip)
     open_ports: tuple[int, ...] = ()
-    if config.scan_ports and status == "Active":
+    if config.scan_ports and status == HostStatus.ACTIVE:
         open_ports = tuple(
             scan_ports(ip, config.ports, config.port_timeout, executor=port_executor)
         )
@@ -197,28 +198,29 @@ def _reachability(
     ip: str,
     config: ScanConfig,
     port_executor: concurrent.futures.Executor | None,
-) -> tuple[str, float | None, str]:
+) -> tuple[HostStatus, float | None, str]:
     """Status, latency, and the method that found the host, per ``config.probe``."""
     methods = config.probe.split(",")
     # Only a scan that can use more than one method says which one answered.
     tagged = "tcp" in methods
-    status, latency = "Timeout", None
+    status: HostStatus = HostStatus.TIMEOUT
+    latency: float | None = None
     if "icmp" in methods:
         try:
             status, latency = ping_ip(ip, config.timeout, config.count)
         except PingError:
             raise
         except Exception:
-            status, latency = "Error", None
-        if status == "Active":
+            status, latency = HostStatus.ERROR, None
+        if status == HostStatus.ACTIVE:
             return status, latency, "icmp" if tagged else ""
-        if status == "Invalid IP" or not tagged:
+        if status == HostStatus.INVALID_IP or not tagged:
             return status, latency, ""
     elif not validate_ip(ip):
-        return "Invalid IP", None, ""
+        return HostStatus.INVALID_IP, None, ""
 
     tcp_status, tcp_latency = tcp_probe(ip, config.ports, config.port_timeout, port_executor)
-    if tcp_status == "Active":
-        return "Active", tcp_latency, "tcp"
+    if tcp_status == HostStatus.ACTIVE:
+        return HostStatus.ACTIVE, tcp_latency, "tcp"
     # Both missed: ping's verdict (it says more) stands, else TCP's.
     return (status, latency, "") if "icmp" in methods else (tcp_status, None, "")

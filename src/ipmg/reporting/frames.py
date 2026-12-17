@@ -52,7 +52,8 @@ def result_values(result: HostResult) -> dict[str, Any]:
     """Every per-host column a report can carry, before choosing the ones it has."""
     return {
         "IP Address": result.ip,
-        "Status": result.status,
+        # The text, so every writer gets a plain string, as it always has.
+        "Status": str(result.status),
         "Latency": result.latency,
         "Hostname": result.hostname,
         "Open Ports": format_open_ports(result.open_ports),

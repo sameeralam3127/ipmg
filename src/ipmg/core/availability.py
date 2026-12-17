@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta
 from fractions import Fraction
 from typing import Any
 
-from ipmg.core.diff import REACHABLE_STATUSES
+from ipmg.core.status import REACHABLE_STATUSES, HostStatus
 
 #: The timestamp format scans are stored in: local time, to the second.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -69,7 +69,7 @@ class Sample:
     """One check of the host by one scan."""
 
     at: datetime
-    status: str
+    status: HostStatus
     latency: float | None = None
     scan_id: int | None = None
 
