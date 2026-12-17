@@ -434,6 +434,9 @@ endpoint behaves as before. The one hard requirement is
 [Python 3.10 or newer](#python-310-or-newer); the one-line installers and
 uv take care of it.
 
+To keep a copy of the history from before the upgrade, see
+[backups](TROUBLESHOOTING.md#back-up-before-upgrading).
+
 ```bash
 # Re-running the installer upgrades in place (it asks uv for Python 3.10+):
 curl -sSL https://raw.githubusercontent.com/sameeralam3127/ipmg/main/install.sh | bash
