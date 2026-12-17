@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v4.6.0 (2026-12-17)
+
+### Continuous Integration
+
+- Bump the actions group across 1 directory with 2 updates
+  ([#206](https://github.com/sameeralam3127/ipmg/pull/206),
+  [`fcb7659`](https://github.com/sameeralam3127/ipmg/commit/fcb765968fee91b97fec8b0fdc27929f7b8178a7))
+
+- Require an approved run before a release is published
+  ([#202](https://github.com/sameeralam3127/ipmg/pull/202),
+  [`8f7e085`](https://github.com/sameeralam3127/ipmg/commit/8f7e0854ea7073dd4db1fce592ce4067380493ef))
+
+### Features
+
+- **history**: Versioned SQLite migrations with schema checks
+  ([#203](https://github.com/sameeralam3127/ipmg/pull/203),
+  [`be69e1d`](https://github.com/sameeralam3127/ipmg/commit/be69e1d33cf5b381c6d1da9ca5c3a490432ee213))
+
+
 ## v4.5.0 (2026-12-02)
 
 ### Features
