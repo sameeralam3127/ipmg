@@ -205,7 +205,14 @@ def test_resuming_skips_a_row_with_an_unknown_status(tmp_path):
 @pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "md"])
 def test_text_reports_match_their_golden_files(fmt):
     table = results_table(RESULTS, BATCH, 4.321)
-    check_golden(f"report.{fmt}", render_report(table, fmt))
+    data = render_report(table, fmt)
+    if fmt == "csv":
+        # _render_csv uses os.linesep (CRLF on Windows), while .gitattributes keeps
+        # the golden file LF on every platform.
+        linesep = os.linesep.encode("ascii")
+        assert linesep in data
+        data = data.replace(linesep, b"\n")
+    check_golden(f"report.{fmt}", data)
 
 
 def test_xlsx_report_matches_its_golden_file():
